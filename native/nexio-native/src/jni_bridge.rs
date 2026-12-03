@@ -1,16 +1,23 @@
 //! JNI 桥接层。只做参数搬运与 panic 兜底，算法在 `pixels` / `pyramid` / `bitmap`。
 
+use std::cell::RefCell;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
 use jni::objects::{JClass, JIntArray, JObject, JObjectArray, ReleaseMode};
 use jni::objects::JString;
 use jni::sys::{jboolean, jint, jobject, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
+use crate::pixels::DominantScratch;
 use crate::{bitmap, pyramid};
 
-/// `NativePixels.blurBitmapInPlace(bitmap, radius)`：直接在位图内存上就地模糊。
-///
-/// 省掉 `getPixels → IntArray → setPixels` 三次整图拷贝；位图为硬件位图、
-/// 非 RGBA_8888 或行尾有 padding 时返回 false，由调用方保持原样。
+thread_local! {
+    /// 直方图缓冲跟着采样线程复用，避免每 120ms 分配 100KB。
+    static DOMINANT_SCRATCH: RefCell<DominantScratch> = RefCell::new(DominantScratch::default());
+}
+
+/// `NativePixels.blurBitmapInPlace(bitmap, radius)`：直接在位图内存上就地模糊，
+/// 省掉 `getPixels → IntArray → setPixels` 三次整图拷贝；不可用时返回 false。
 #[no_mangle]
 pub extern "system" fn Java_com_haooz_chedule_data_NativePixels_blurBitmapInPlace(
     env: JNIEnv,
@@ -34,10 +41,8 @@ pub extern "system" fn Java_com_haooz_chedule_data_NativePixels_blurBitmapInPlac
     }
 }
 
-/// `NativePixels.backdropPyramid(pixels, width, height, levelCount, blurRadius)` 的本地实现。
-///
-/// 返回第 1 级到第 `levelCount-1` 级的像素（`int[][]`，第 0 级由调用方持有）；
-/// 参数非法、数组长度不足或内部 panic 返回 null，由 Kotlin 侧回退到内置实现。
+/// `NativePixels.backdropPyramid(...)` 的本地实现：返回第 1 级到第 `levelCount-1` 级，
+/// 失败返回 null，由 Kotlin 侧回退到内置实现。
 #[no_mangle]
 pub extern "system" fn Java_com_haooz_chedule_data_NativePixels_backdropPyramid(
     mut env: JNIEnv,
@@ -180,4 +185,32 @@ pub extern "system" fn Java_com_haooz_chedule_data_NativePixels_measureLightness
         Ok(Some(false)) => 0,
         _ => -1,
     }
+}
+
+/// 顶栏条带主色，返回 `0xFFRRGGBB`；0 表示不可用（颜色恒带 alpha，不可能是 0）。
+#[no_mangle]
+pub extern "system" fn Java_com_haooz_chedule_data_NativePixels_pickDominantColorNative(
+    env: JNIEnv,
+    _class: JClass,
+    bitmap: JObject,
+    prev: jint,
+    has_prev: jboolean,
+) -> jint {
+    let raw_env = env.get_raw();
+    let raw_bitmap = bitmap.as_raw();
+    let color = DOMINANT_SCRATCH.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut scratch) => catch_unwind(AssertUnwindSafe(|| {
+            bitmap::pick_dominant_color(
+                raw_env,
+                raw_bitmap,
+                prev as u32,
+                has_prev != JNI_FALSE,
+                &mut scratch,
+            )
+        }))
+        .unwrap_or(None),
+        // 重入时放弃本次，宁可维持原色也不炸主线程
+        Err(_) => None,
+    });
+    color.map(|value| value as jint).unwrap_or(0)
 }
