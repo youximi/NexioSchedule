@@ -26,13 +26,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.haooz.chedule.data.storage.AppStorage
 import com.haooz.chedule.i18n.AboutStr
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.nexioui.card.Card
 import com.haooz.nexioui.dropdown.DropdownDefaults
 import com.haooz.nexioui.dropdown.DropdownEntry
 import com.haooz.nexioui.dropdown.DropdownItem
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scaffold.Scaffold
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 import com.haooz.nexioui.switchpreference.SwitchPreference
@@ -40,6 +39,7 @@ import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
 import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 @Composable
 fun UpdatePreferencesScreen(
@@ -85,7 +85,7 @@ fun UpdatePreferencesScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical()
+                    .scrollEdge(listState, scrollBehavior)
                     .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                     .collapsibleTopInset(scrollBehavior)
                     .then(
@@ -122,7 +122,7 @@ fun UpdatePreferencesScreen(
                                     ),
                                 )
                             )
-                            OverlayDropdownMenu(
+                            OptionDropdownMenu(
                                 title = AboutStr.updateChannel(),
                                 entry = channelEntry,
                                 collapseOnSelection = true,
@@ -149,7 +149,7 @@ fun UpdatePreferencesScreen(
                                     ),
                                 )
                             )
-                            OverlayDropdownMenu(
+                            OptionDropdownMenu(
                                 title = AboutStr.downloadSource(),
                                 summary = if (updateChannel == "beta") {
                                     AboutStr.betaLockedGitee()

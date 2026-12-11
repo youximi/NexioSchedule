@@ -67,10 +67,11 @@ import com.haooz.chedule.data.util.todayLocalDate
 import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.HolidayStr
 import com.haooz.chedule.i18n.orDefaultName
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.sheetContentBottomInset
 import com.haooz.chedule.ui.components.text.miuix.Text
+import com.haooz.chedule.ui.components.overlayCardColor
 import com.haooz.nexioui.arrowpreference.ArrowPreference
 import com.haooz.nexioui.blurbottomsheet.BackdropHolder
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheet
@@ -101,7 +102,7 @@ import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.overlaypopup.OverlayPopup
 import com.haooz.nexioui.overlaypopup.PopupAlignment
 import com.haooz.nexioui.overlaypopup.PopupColumn
-import com.haooz.nexioui.overscroll.overScrollVertical
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.nexioui.scaffold.Scaffold
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 import com.haooz.nexioui.smalltitle.SmallTitle
@@ -509,7 +510,7 @@ fun HolidaySettingsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(listState, scrollBehavior)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .collapsibleTopInset(scrollBehavior)
                 .then(
@@ -695,6 +696,7 @@ fun HolidaySettingsScreen(
 
     EntryEditDialog(
         show = showDialog,
+        liquidGlassBackdrop = liquidGlassBackdrop,
         dialogTitle = if (editingEntry == null) {
             if (dialogType == HolidayManager.TYPE_HOLIDAY) {
                 HolidayStr.addHoliday()
@@ -809,6 +811,7 @@ fun HolidaySettingsScreen(
 
     TeachingWeekRuleEditDialog(
         show = showTeachingWeekRuleDialog,
+        liquidGlassBackdrop = liquidGlassBackdrop,
         isEditing = editingTeachingWeekRuleIndex >= 0,
         firstWeek = firstOriginalWeek,
         firstWeekSummary = HolidayStr.originalWeekN(firstOriginalWeek) + " · " + formatDateRange(firstOriginalWeek, 1, 7),
@@ -953,6 +956,7 @@ private fun TeachingWeekRuleEditDialog(
     onDismiss: () -> Unit,
     onSave: () -> Unit,
     onSheetContentBackdropCreated: ((GlassBackdrop?) -> Unit)? = null,
+    liquidGlassBackdrop: GlassBackdrop? = null,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val isTablet = isTabletWidth()
@@ -992,17 +996,15 @@ private fun TeachingWeekRuleEditDialog(
             shadowAlpha = material.shadowAlpha,
         )
     }
-    val phoneScroll = rememberScrollState()
+    val contentScroll = rememberScrollState()
     val sheetContent: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(0.dp),
                 colors = CardDefaults.defaultColors(
-                    // 卡底色：莫奈取色下跟随 surfaceContainerHigh（比 sheet 底亮一档，
-                    // 与 AddEditCourseBottomSheet / AddCourseDialog 同一套）；非莫奈保持原硬编码
-                    color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-                    else if (isDark) Color(0xFF303030) else Color(0xFFFFFFFF),
+                    // 卡底色与所有 bottom sheet 卡片统一
+                    color = overlayCardColor(),
                     contentColor = NexioTheme.colorScheme.onSurface,
                 ),
             ) {
@@ -1025,9 +1027,8 @@ private fun TeachingWeekRuleEditDialog(
                 modifier = Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(0.dp),
                 colors = CardDefaults.defaultColors(
-                    // 同上：莫奈取色下跟随 surfaceContainerHigh
-                    color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-                    else if (isDark) Color(0xFF303030) else Color(0xFFFFFFFF),
+                    // 同上：与所有 bottom sheet 卡片统一
+                    color = overlayCardColor(),
                     contentColor = NexioTheme.colorScheme.onSurface,
                 ),
             ) {
@@ -1095,14 +1096,15 @@ private fun TeachingWeekRuleEditDialog(
             firstEndWeekday, preview, validationError, isEditing, isDark,
         )
     }
-    val contentMustRecord: () -> Boolean = remember(phoneScroll) {
-        { phoneScroll.isScrollInProgress }
+    val contentMustRecord: () -> Boolean = remember(contentScroll) {
+        { contentScroll.isScrollInProgress }
     }
 
     if (isTablet) {
         BlurBottomSheetTablet(
             show = show,
             title = if (isEditing) HolidayStr.editReorgRule() else HolidayStr.addReorgRule(),
+            liquidGlassBackdrop = liquidGlassBackdrop,
             dimBackground = true,
             onDismissRequest = onDismiss,
             startAction = startAction,
@@ -1116,7 +1118,8 @@ private fun TeachingWeekRuleEditDialog(
                         if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                         else Modifier,
                     )
-                    .verticalScroll(rememberScrollState())
+                    .scrollEdge(contentScroll)
+                    .verticalScroll(contentScroll)
                     .padding(horizontal = 16.dp)
                     .sheetContentBottomInset(true),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1129,6 +1132,7 @@ private fun TeachingWeekRuleEditDialog(
         BlurBottomSheet(
             show = show,
             title = if (isEditing) HolidayStr.editReorgRule() else HolidayStr.addReorgRule(),
+            liquidGlassBackdrop = liquidGlassBackdrop,
             dimBackground = true,
             onDismissRequest = onDismiss,
             startAction = startAction,
@@ -1144,7 +1148,8 @@ private fun TeachingWeekRuleEditDialog(
                         if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                         else Modifier,
                     )
-                    .verticalScroll(phoneScroll)
+                    .scrollEdge(contentScroll)
+                    .verticalScroll(contentScroll)
                     .padding(horizontal = 16.dp)
                     .sheetContentBottomInset(false),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1176,9 +1181,8 @@ private fun TeachingWeekRulePreviewCard(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(0.dp),
         colors = CardDefaults.defaultColors(
-            // 卡底色：莫奈取色下跟随 surfaceContainerHigh（本组件只在 sheet 内使用）
-            color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-            else if (isDark) Color(0xFF303030) else Color(0xFFFFFFFF),
+            // 卡底色与所有 bottom sheet 卡片统一（本组件只在 sheet 内使用）
+            color = overlayCardColor(),
             contentColor = NexioTheme.colorScheme.onSurface,
         ),
     ) {
@@ -1730,7 +1734,7 @@ private fun DataManagementCard(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(0.dp),
     ) {
-        OverlayDropdownMenu(
+        OptionDropdownMenu(
             entry = DropdownEntry(
                 yearRange.map { selectedYear ->
                     DropdownItem(
@@ -1950,13 +1954,13 @@ private fun EntryEditDialog(
     onDeleteClick: () -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit,
+    liquidGlassBackdrop: GlassBackdrop? = null,
 ) {
     val isHoliday = dialogType == HolidayManager.TYPE_HOLIDAY
     val hapticFeedback = LocalHapticFeedback.current
     val isTablet = isTabletWidth()
     val isDark = NexioTheme.colorScheme.background.luminance() < 0.5f
-    val cardColor = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-    else if (isDark) Color(0xFF303030) else Color(0xFFFFFFFF)
+    val cardColor = overlayCardColor()
     val canSave = name.isNotBlank()
 
     // 顶栏按钮：左 × 取消，右 ✓ 保存。backdrop 取 LocalSheetContentBackdrop，否则顶栏是实心色块。
@@ -1997,29 +2001,15 @@ private fun EntryEditDialog(
             shadowAlpha = material.shadowAlpha,
         )
     }
-    val phoneScroll = rememberScrollState()
+    val contentScroll = rememberScrollState()
     val sheetContent: @Composable () -> Unit = {
-        // 一字段一块：控件放 Card，标题走 SmallTitle。
-        //
-        // 两层 Column：外层管块间 12dp，内层管标题与卡片（间距 0，避免标题浮空）。
-        //
-        // 左对齐：外层 16dp + 标题 12dp = 28dp，与卡片内文字 padding 一致。
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Card(
+            TextField(
+                name,
+                onNameChange,
+                label = HolidayStr.nameLabel(),
                 modifier = Modifier.fillMaxWidth(),
-                insideMargin = PaddingValues(0.dp),
-                colors = CardDefaults.defaultColors(
-                    color = cardColor,
-                    contentColor = NexioTheme.colorScheme.onSurface,
-                ),
-            ) {
-                TextField(
-                    name,
-                    onNameChange,
-                    label = HolidayStr.nameLabel(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            )
 
             if (!isHoliday) {
                 Column {
@@ -2132,8 +2122,8 @@ private fun EntryEditDialog(
             followDate, canDelete, dualStartsOnSecondary, isDark,
         )
     }
-    val contentMustRecord: () -> Boolean = remember(phoneScroll) {
-        { phoneScroll.isScrollInProgress }
+    val contentMustRecord: () -> Boolean = remember(contentScroll) {
+        { contentScroll.isScrollInProgress }
     }
 
     if (isTablet) {
@@ -2141,6 +2131,7 @@ private fun EntryEditDialog(
             show = show,
             title = dialogTitle,
             dimBackground = true,
+            liquidGlassBackdrop = liquidGlassBackdrop,
             onDismissRequest = onDismiss,
             startAction = startAction,
             endAction = endAction,
@@ -2152,7 +2143,8 @@ private fun EntryEditDialog(
                         if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                         else Modifier,
                     )
-                    .verticalScroll(rememberScrollState())
+                    .scrollEdge(contentScroll)
+                    .verticalScroll(contentScroll)
                     .padding(horizontal = 16.dp)
                     .sheetContentBottomInset(true),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -2166,6 +2158,7 @@ private fun EntryEditDialog(
             show = show,
             title = dialogTitle,
             dimBackground = true,
+            liquidGlassBackdrop = liquidGlassBackdrop,
             onDismissRequest = onDismiss,
             startAction = startAction,
             endAction = endAction,
@@ -2179,7 +2172,8 @@ private fun EntryEditDialog(
                         if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                         else Modifier,
                     )
-                    .verticalScroll(phoneScroll)
+                    .scrollEdge(contentScroll)
+                    .verticalScroll(contentScroll)
                     .padding(horizontal = 16.dp)
                     .sheetContentBottomInset(false),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

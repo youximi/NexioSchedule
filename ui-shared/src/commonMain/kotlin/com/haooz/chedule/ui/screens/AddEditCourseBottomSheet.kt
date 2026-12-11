@@ -64,6 +64,7 @@ import com.haooz.nexioui.button.ButtonDefaults
 import com.haooz.nexioui.card.Card
 import com.haooz.nexioui.card.CardDefaults
 import com.haooz.nexioui.checkbox.Checkbox
+import com.haooz.nexioui.checkbox.CheckboxDefaults
 import com.haooz.nexioui.nativetextfield.NativeTextField
 import com.haooz.nexioui.numberpicker.NumberPicker
 import com.haooz.nexioui.button.FlatTextButton
@@ -81,9 +82,10 @@ import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.arrowpreference.ArrowPreference
 import com.haooz.softglass.shape.continuousClip
 import com.haooz.chedule.ui.components.sheetContentBottomInset
+import com.haooz.chedule.ui.components.overlayCardColor
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 @Composable
 fun AddEditCourseBottomSheet(
@@ -95,12 +97,13 @@ fun AddEditCourseBottomSheet(
     editCourse: Course? = null,
     getConflictHints: (dayOfWeek: Int, startSection: Int, endSection: Int, weeks: Set<Int>, excludeIds: Set<String>, startTime: String?, endTime: String?) -> List<CourseConflictHint> = { _, _, _, _, _, _, _ -> emptyList() },
     sectionTimes: Map<Int, String> = emptyMap(),
+    /** 学期总周数：周次网格按它生成，不能用固定 20 格 */
+    totalWeeks: Int = 20,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     // 弹窗要关的时候先收键盘：键盘托在关闭动画上会残留到下一个界面。
     // 输入框是 AndroidView 里的原生 EditText，Compose 侧清不掉它的焦点，交给平台实现。
     val dismissKeyboard = rememberImeDismiss()
-    val totalWeeks = 20
     val totalSections = 12
     // 二级弹窗在弹窗作用域外读不到 LocalSheetContentBackdrop，用非快照 holder 接收
     val sheetContentBackdropHolder = remember { BackdropHolder() }
@@ -115,7 +118,7 @@ fun AddEditCourseBottomSheet(
     val defaultTeacher = latestCourse?.teacher ?: ""
 
     // 地点 / 教师用 MutableState 直接交给输入行自己读：本组合作用域**不读**它们，
-    // 于是每敲一个字只重组那一行，不会把 4 张卡 + 20 格周次整片重来（见 SheetTextFieldRow）
+    // 于是每敲一个字只重组那一行，不会把 4 张卡 + 整片周次格子重来（见 SheetTextFieldRow）
     val classroomState = remember(openKey) {
         mutableStateOf(editCourse?.classroom ?: defaultClassroom)
     }
@@ -237,12 +240,15 @@ fun AddEditCourseBottomSheet(
         contentRevealing = false
     }
 
-    // 4 张卡共用一套配色，别各建一次。卡底色莫奈下取 surfaceContainerHigh（比 sheet 底亮一档，
-    // 与 DayColumn 待放格同一套）；非莫奈保持原硬编码。
+    // 4 张卡共用一套配色，别各建一次；与所有 bottom sheet 卡片统一。
     val sheetCardColors = CardDefaults.defaultColors(
-        color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-        else if (isAppDarkTheme()) Color(0xFF303030) else Color(0xFFFFFFFF),
+        color = overlayCardColor(),
         contentColor = NexioTheme.colorScheme.onSurface
+    )
+    // checkbox 未选中底色与分段滑块 idleColor 同步的半透明材质态。
+    val sheetCheckboxColors = CheckboxDefaults.colors(
+        uncheckedBackgroundColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f),
+        disabledUncheckedBackgroundColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f),
     )
 
     val conflictHintText = conflictHints.joinToString("\n") { hint ->
@@ -340,7 +346,7 @@ fun AddEditCourseBottomSheet(
                     if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                     else Modifier
                 )
-                .overScrollVertical()
+                .scrollEdge(contentScroll)
                 .scrollEndHaptic(
                     hapticFeedbackType = HapticFeedbackType.TextHandleMove
                 )
@@ -408,6 +414,7 @@ fun AddEditCourseBottomSheet(
                         Checkbox(
                             state = if (isCustomTime) ToggleableState.On else ToggleableState.Off,
                             onClick = { isCustomTime = !isCustomTime },
+                            colors = sheetCheckboxColors,
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -424,9 +431,8 @@ fun AddEditCourseBottomSheet(
                         for (day in 1..7) {
                             val isSelected = day == dayOfWeek
                             val bgColor = if (isSelected) NexioTheme.colorScheme.primary
-                                // 未选中格子底：莫奈下 surfaceContainerHighest（比分组卡再亮一档）
-                                else if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHighest
-                                else if (isDark) Color(0xFF363636) else Color(0xFFF2F2F2)
+                                // 未选中格子底：与分段滑块 idleColor 同步的半透明材质态
+                                else if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
                             // 选中格文字：primary 底上的对色取 onPrimary（莫奈下 primary 亮度不定，
                             // 死白对比可能不足）；非莫奈时 onPrimary 即白，行为不变
                             val textColor = if (isSelected) NexioTheme.colorScheme.onPrimary
@@ -557,6 +563,7 @@ fun AddEditCourseBottomSheet(
                                             }
                                         }
                                     },
+                                    colors = sheetCheckboxColors,
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
@@ -589,6 +596,7 @@ fun AddEditCourseBottomSheet(
                                             }
                                         }
                                     },
+                                    colors = sheetCheckboxColors,
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
@@ -621,6 +629,7 @@ fun AddEditCourseBottomSheet(
                                             }
                                         }
                                     },
+                                    colors = sheetCheckboxColors,
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
@@ -699,6 +708,7 @@ fun AddEditCourseBottomSheet(
             dimBackground = true,
             onDismissRequest = onDismissRequest,
             onSheetContentBackdropCreated = { sheetContentBackdropHolder.value = it },
+            liquidGlassBackdrop = liquidGlassBackdrop,
             startAction = startAction,
             endAction = endAction,
         ) {
@@ -711,6 +721,7 @@ fun AddEditCourseBottomSheet(
             dimBackground = true,
             onDismissRequest = onDismissRequest,
             onSheetContentBackdropCreated = { sheetContentBackdropHolder.value = it },
+            liquidGlassBackdrop = liquidGlassBackdrop,
             startAction = startAction,
             endAction = endAction,
             contentRecordKey = contentRecordKey,
@@ -882,7 +893,7 @@ fun AddEditCourseBottomSheet(
  * 一行「标签 + 原生输入框」。
  *
  * 文本状态由 [state] 持有、**只在这里读**：父级组合期不订阅它，敲字只重组这一行，
- * 不会带动整张弹窗（4 张卡 + 20 格周次）一起重来。
+ * 不会带动整张弹窗（4 张卡 + 整片周次格子）一起重来。
  */
 @Composable
 private fun SheetTextFieldRow(

@@ -41,7 +41,7 @@ import com.haooz.chedule.data.storage.getStringOrNull
 import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.PreferenceStr
 import com.haooz.chedule.i18n.WeatherStr
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.nexioui.cardexpand.CardExpand
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text as Text
@@ -52,6 +52,7 @@ import com.haooz.chedule.ui.utils.AppMaterialSettings
 import com.haooz.chedule.ui.utils.FeatureLog
 import com.haooz.chedule.ui.utils.KEY_TODAY_INFO_CARDS
 import com.haooz.chedule.ui.utils.PredictiveBackSettings
+import com.haooz.chedule.ui.utils.isAndroidPlatform
 import com.haooz.chedule.ui.utils.rememberWeatherVisible
 import com.haooz.chedule.uishared.resources.Res
 import com.haooz.chedule.uishared.resources.theme_preview_light
@@ -73,8 +74,8 @@ import com.haooz.nexioui.switchpreference.SwitchPreference
 import com.haooz.softglass.shape.continuousBorder
 import com.haooz.softglass.shape.continuousClip
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 @Composable
 fun PreferenceSettingsScreen(
@@ -129,6 +130,7 @@ fun PreferenceSettingsScreen(
     // SettingsViewModel 已去掉 Application（提醒时刻算法抠进 :core 后不再需要 Context），统一走 viewModel() 进 ViewModelStore
     val settingsViewModel = settingsViewModel()
     val defaultHomepage by settingsViewModel.defaultHomepage.collectAsState()
+    val mainUiStyle by settingsViewModel.mainUiStyle.collectAsState()
     val islandNotification by settingsViewModel.islandNotification.collectAsState()
     val reminderPrefs = remember { AppStorage.store("course_reminder_prefs") }
     // 默认值必须与 IslandNotificationHelper.DEFAULT_ISLAND_EXPAND_GLOW 保持一致
@@ -194,7 +196,7 @@ fun PreferenceSettingsScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical()
+                    .scrollEdge(listState, scrollBehavior)
                     .scrollEndHaptic(
                         hapticFeedbackType = HapticFeedbackType.TextHandleMove
                     )
@@ -289,31 +291,69 @@ fun PreferenceSettingsScreen(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             // 平台锁定档位时不给切换入口（鸿蒙：玻璃能力固定）
                             if (AppMaterialSettings.lockedLevel == null) {
+                                fun selectAppMaterial(value: String) {
+                                    FeatureLog.preference("app_material=$value")
+                                    appMaterialLevel = value
+                                    AppMaterialSettings.apply(value)
+                                    appPrefs.edit {
+                                        putString(AppMaterialSettings.KEY_APP_MATERIAL, value)
+                                    }
+                                }
                                 val appMaterialEntry = DropdownEntry(
-                                    items = (if (materialLocked) {
+                                    items = if (materialLocked) {
                                         // 锁定态只留无材质一项，其余档位点不到
                                         listOf(
-                                            AppMaterialSettings.NONE to
-                                                AppMaterialSettings.labelOf(AppMaterialSettings.NONE)
+                                            DropdownItem(
+                                                text = AppMaterialSettings.labelOf(AppMaterialSettings.NONE),
+                                                selected = effectiveMaterialLevel == AppMaterialSettings.NONE,
+                                                onClick = { selectAppMaterial(AppMaterialSettings.NONE) },
+                                            )
                                         )
                                     } else {
-                                        AppMaterialSettings.entries
-                                    }).map { (value, label) ->
-                                        DropdownItem(
-                                            text = label,
-                                            selected = effectiveMaterialLevel == value,
-                                            onClick = {
-                                                FeatureLog.preference("app_material=$value")
-                                                appMaterialLevel = value
-                                                AppMaterialSettings.apply(value)
-                                                appPrefs.edit {
-                                                    putString(AppMaterialSettings.KEY_APP_MATERIAL, value)
-                                                }
-                                            }
+                                        // 玻璃两档保留二级；其余两档直接平铺，不再套二级菜单
+                                        listOf(
+                                            DropdownItem(
+                                                text = PreferenceStr.glassTexture(),
+                                                summary = listOf(
+                                                    AppMaterialSettings.BEST,
+                                                    AppMaterialSettings.LIQUID,
+                                                ).firstOrNull { it == effectiveMaterialLevel }
+                                                    ?.let { AppMaterialSettings.labelOf(it) },
+                                                children = listOf(
+                                                    AppMaterialSettings.BEST,
+                                                    AppMaterialSettings.LIQUID,
+                                                ).map { value ->
+                                                    DropdownItem(
+                                                        text = AppMaterialSettings.labelOf(value),
+                                                        selected = effectiveMaterialLevel == value,
+                                                        onClick = { selectAppMaterial(value) },
+                                                    )
+                                                },
+                                            ),
+                                            DropdownItem(
+                                                text = AppMaterialSettings.labelOf(
+                                                    AppMaterialSettings.BALANCED
+                                                ),
+                                                selected = effectiveMaterialLevel ==
+                                                    AppMaterialSettings.BALANCED,
+                                                onClick = {
+                                                    selectAppMaterial(AppMaterialSettings.BALANCED)
+                                                },
+                                            ),
+                                            DropdownItem(
+                                                text = AppMaterialSettings.labelOf(
+                                                    AppMaterialSettings.NONE
+                                                ),
+                                                selected = effectiveMaterialLevel ==
+                                                    AppMaterialSettings.NONE,
+                                                onClick = {
+                                                    selectAppMaterial(AppMaterialSettings.NONE)
+                                                },
+                                            ),
                                         )
                                     }
                                 )
-                                OverlayDropdownMenu(
+                                OptionDropdownMenu(
                                     title = PreferenceStr.appMaterialEffect(),
                                     // summary 为空时自动显示当前选中档位；锁定态给出原因
                                     summary = if (materialLocked) PreferenceStr.materialLockedSummary() else null,
@@ -352,7 +392,7 @@ fun PreferenceSettingsScreen(
                                     ),
                                 )
                             )
-                            OverlayDropdownMenu(
+                            OptionDropdownMenu(
                                 title = PreferenceStr.progressiveBlurStyle(),
                                 summary = if (effectiveMaterialLevel == AppMaterialSettings.NONE) {
                                     PreferenceStr.progressiveBlurStyleDisabled()
@@ -387,6 +427,37 @@ fun PreferenceSettingsScreen(
                         insideMargin = PaddingValues(0.dp)
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
+                            val mainUiStyleEntry = DropdownEntry(
+                                items = listOf(
+                                    DropdownItem(
+                                        text = PreferenceStr.mainUiStyleDefault(),
+                                        selected = mainUiStyle == "默认",
+                                        onClick = {
+                                            FeatureLog.preference("main_ui_style=默认")
+                                            settingsViewModel.setMainUiStyle("默认")
+                                        }
+                                    ),
+                                    DropdownItem(
+                                        text = PreferenceStr.mainUiStyleImmersive(),
+                                        selected = mainUiStyle == "沉浸",
+                                        onClick = {
+                                            FeatureLog.preference("main_ui_style=沉浸")
+                                            settingsViewModel.setMainUiStyle("沉浸")
+                                        }
+                                    ),
+                                )
+                            )
+
+                            OptionDropdownMenu(
+                                title = PreferenceStr.mainUiStyle(),
+                                summary = PreferenceStr.mainUiStyleSummary(),
+                                entry = mainUiStyleEntry,
+                                collapseOnSelection = true,
+                                liquidGlassBackdrop = liquidGlassBackdrop,
+                                dropdownColors = liquidGlassDropdownColors,
+                            )
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             val homepageEntry = DropdownEntry(
                                 items = listOf(
                                     DropdownItem(
@@ -408,7 +479,7 @@ fun PreferenceSettingsScreen(
                                 )
                             )
 
-                            OverlayDropdownMenu(
+                            OptionDropdownMenu(
                                 title = PreferenceStr.defaultHomepage(),
                                 summary = PreferenceStr.defaultHomepageSummary(),
                                 entry = homepageEntry,
@@ -426,7 +497,7 @@ fun PreferenceSettingsScreen(
                                     )
                                 )
                             }
-                            if (showPredictiveBackAnimation) {
+                            if (showPredictiveBackAnimation && isAndroidPlatform) {
                                 SwitchPreference(
                                     title = PreferenceStr.predictiveBack(),
                                     summary = PreferenceStr.predictiveBackSummary(),
@@ -466,7 +537,7 @@ fun PreferenceSettingsScreen(
                                     }
                                 }
                             )
-                            if (showHideFromRecents) {
+                            if (showHideFromRecents && isAndroidPlatform) {
                                 SwitchPreference(
                                     title = PreferenceStr.hideFromRecents(),
                                     summary = PreferenceStr.hideFromRecentsSummary(),
@@ -512,7 +583,7 @@ fun PreferenceSettingsScreen(
                                 )
                             )
 
-                            OverlayDropdownMenu(
+                            OptionDropdownMenu(
                                 title = PreferenceStr.eduRepoSource(),
                                 summary = PreferenceStr.eduRepoSourceSummary(),
                                 entry = repoEntry,
@@ -540,7 +611,7 @@ fun PreferenceSettingsScreen(
                                 }
                             )
 
-                            OverlayDropdownMenu(
+                            OptionDropdownMenu(
                                 title = PreferenceStr.weatherDataSource(),
                                 summary = weatherLocationSummary,
                                 entry = weatherSourceEntry,
@@ -570,7 +641,7 @@ fun PreferenceSettingsScreen(
                                 )
                             )
 
-                            OverlayDropdownMenu(
+                            OptionDropdownMenu(
                                 title = PreferenceStr.holidayDataSource(),
                                 summary = PreferenceStr.holidayDataSourceSummary(),
                                 entry = holidaySourceEntry,

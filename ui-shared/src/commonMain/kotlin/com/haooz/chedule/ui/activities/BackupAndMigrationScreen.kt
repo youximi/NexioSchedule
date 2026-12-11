@@ -47,7 +47,7 @@ import com.haooz.chedule.data.util.formatIcsTimestamp
 import com.haooz.chedule.data.util.plusDays
 import com.haooz.chedule.i18n.BackupStr
 import com.haooz.chedule.i18n.CommonStr
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.nexioui.cardexpand.CardExpand
 import com.haooz.chedule.ui.components.NoopWatchSyncController
 import com.haooz.chedule.ui.components.ScheduleImportConfirmDialog
@@ -90,8 +90,8 @@ import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.arrowpreference.ArrowPreference
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 /** 课表导入 / 导出两种页面模式。 */
 enum class ScheduleDataManageMode {
@@ -224,7 +224,7 @@ fun BackupAndMigrationScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(listState, scrollBehavior)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .collapsibleTopInset(scrollBehavior)
                 .then(
@@ -411,7 +411,7 @@ fun BackupAndMigrationScreen(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             CardExpand(visible = scheduleNames.isNotEmpty()) {
-                                OverlayDropdownMenu(
+                                OptionDropdownMenu(
                                     title = BackupStr.selectSchedule(),
                                     entries = listOf(
                                         DropdownEntry(
@@ -605,6 +605,7 @@ fun BackupAndMigrationScreen(
         scheduleName = selectedExportSchedule,
         controller = watchSyncController,
         onDismiss = { showWatchSyncSheet = false },
+        liquidGlassBackdrop = liquidGlassBackdrop,
     )
 
     // 始终挂载、靠 show 驱动：避免 if 卸载导致关闭无退出动画

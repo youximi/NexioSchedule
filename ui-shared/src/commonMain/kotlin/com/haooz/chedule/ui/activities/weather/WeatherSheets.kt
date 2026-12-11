@@ -36,7 +36,6 @@ import com.haooz.chedule.i18n.WeatherStr
 import com.haooz.chedule.ui.activities.today.weatherIconRes
 import com.haooz.nexioui.iconbutton.IconButton
 import com.haooz.chedule.ui.components.text.material.Text as Text
-import com.haooz.chedule.ui.utils.isAppDarkTheme
 import com.haooz.chedule.ui.utils.screenWidthDp
 import com.haooz.chedule.weather.AirQuality
 import com.haooz.chedule.weather.WeatherDay
@@ -46,16 +45,19 @@ import com.haooz.chedule.weather.weatherTextDisplay
 import com.haooz.softglass.backdrop.backdrops.rememberLayerBackdrop
 import com.haooz.softglass.shape.ContinuousCapsule
 import com.haooz.chedule.ui.components.sheetContentBottomInset
+import com.haooz.chedule.ui.components.overlayCardColor
 import org.jetbrains.compose.resources.painterResource
 import com.haooz.nexioui.card.Card
 import com.haooz.nexioui.card.CardDefaults
 import com.haooz.nexioui.icon.NexioIcons
 import com.haooz.nexioui.icon.extended.Close
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheet
+import com.haooz.softglass.backdrop.GlassBackdrop
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheetTablet
 import com.haooz.nexioui.blurbottomsheet.LocalBlurBottomSheetContentExpanded
 import com.haooz.nexioui.blurbottomsheet.LocalSheetContentBackdrop
 import com.haooz.nexioui.blurbottomsheet.LocalSheetTopBarMaterial
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.nexioui.theme.NexioTheme
 
 /** 天气页底部详情面板：主页面只留概览，详细数据做成点开的面板。 */
@@ -76,6 +78,7 @@ internal fun WeatherSheetHost(
     target: WeatherSheetTarget?,
     snapshot: WeatherSnapshot,
     onDismiss: () -> Unit,
+    liquidGlassBackdrop: GlassBackdrop? = null,
 ) {
     val hold = remember { arrayOfNulls<WeatherSheetTarget>(1) }
     if (target != null) hold[0] = target
@@ -124,6 +127,7 @@ internal fun WeatherSheetHost(
         BlurBottomSheet(
             show = target != null,
             title = title,
+            liquidGlassBackdrop = liquidGlassBackdrop,
             dimBackground = true,
             onDismissRequest = onDismiss,
             startAction = closeAction,
@@ -138,11 +142,10 @@ internal fun WeatherSheetHost(
 private val SHEET_PHONE_TOP_BAR = 76.dp
 private val SHEET_TABLET_TOP_BAR = 74.dp
 
-// sheet 内卡片底色与其它面板一致：莫奈取 surfaceContainerHigh，非莫奈沿用硬编码。
+// sheet 内卡片底色与所有 bottom sheet 卡片统一。
 @Composable
 internal fun weatherSheetCardColors() = CardDefaults.defaultColors(
-    color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-    else if (isAppDarkTheme()) Color(0xFF303030) else Color(0xFFFFFFFF),
+    color = overlayCardColor(),
     contentColor = NexioTheme.colorScheme.onSurface,
 )
 
@@ -160,6 +163,7 @@ private fun WeatherSheetContent(
             .then(
                 if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight() else Modifier
             )
+            .scrollEdge(scrollState)
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .sheetContentBottomInset(isTablet),

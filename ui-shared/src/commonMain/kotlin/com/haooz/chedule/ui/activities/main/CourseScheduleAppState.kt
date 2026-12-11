@@ -45,6 +45,7 @@ import com.haooz.chedule.data.appearance.ThemeMode
 import com.haooz.chedule.data.holiday.TeachingWeekReorganizationRule
 import com.haooz.chedule.data.model.Course
 import com.haooz.chedule.data.platform.UpdateController
+import com.haooz.chedule.data.repo.ScheduleWeekContent
 import com.haooz.chedule.data.util.todayLocalDate
 import com.haooz.chedule.ui.activities.classschedule.ScheduleGridGeometry
 import com.haooz.chedule.ui.activities.classschedule.ScheduleViewMode
@@ -146,6 +147,10 @@ class CourseScheduleAppState {
     lateinit var backToNowSampleBackdrop: LayerBackdrop
     /** [mainContentBackdrop] + 底栏（+ 悬浮钮）= 比底栏高一层的采样层，供 OverlayDialog 使用。 */
     lateinit var overlayGlassBackdrop: GlassBackdrop
+    /** 整屏采样层：顶栏 + 页内容 + 底栏的合成画面，供需要采到顶栏的弹窗（添加课程）使用。 */
+    lateinit var fullScreenBackdrop: LayerBackdrop
+    /** 课程展开浮层自己的录制层（整屏压暗 + 大卡） */
+    lateinit var expandOverlayBackdrop: LayerBackdrop
     lateinit var windowInfo: WindowInfo
     lateinit var densityProvider: Density
     lateinit var morphLayerLayoutDirection: LayoutDirection
@@ -181,9 +186,10 @@ class CourseScheduleAppState {
     var scheduleScrollBehavior: SharedScrollBehavior? = null
 
     /**
-     * 首页越界状态：顶栏画在 `Scaffold(topBar)` 槽、内容在 content 槽，两者必须读**同一个**
-     * `LocalOverScrollState` 实例，顶栏材质判据的「停在顶部向下回弹」那一支才活。
-     * 只建一份（同一时刻只有一页在滚），由 [CourseScheduleAppMainContent] 提供给整棵 Scaffold。
+     * 首页越界位移：只给「玻璃采样层要不要重录」用（回弹期间内容在动，得跟着重录）。
+     *
+     * 顶栏材质判据不看它 —— 材质只看 [SharedScrollBehavior.edge] 里由滚动容器上报的真实位移，
+     * 下拉回弹不会让材质出现。
      */
     val mainOverScrollState: OverScrollState = OverScrollState()
     lateinit var mainContentNestedScroll: NestedScrollConnection
@@ -194,6 +200,8 @@ class CourseScheduleAppState {
     var isShiftMode: Boolean = false
     var totalWeeks: Int = 0
     var currentWeek: Int = 0
+    /** 学期内实际有课程或日程的周次；顶栏据此显示「第N周 / 放假中」。 */
+    var weeksWithContent: Set<Int> = emptySet()
     var classStartTime: String = ""
     var morningSections: Int = 0
     var afternoonSections: Int = 0
@@ -292,12 +300,17 @@ class CourseScheduleAppState {
     var settingsMorphStarted by mutableStateOf(false)
     /** 形变期间藏掉底栏设置圆钮，背景快照里才不会留下它。 */
     var settingsButtonHidden by mutableStateOf(false)
+    /** 拍卡片快照期间冻结设置圆钮按压态，让快照拍静止按钮（图标大小与末帧真实按钮一致）。 */
+    var settingsPressFrozen by mutableStateOf(false)
     /** 设置圆钮的卡片快照（从整屏录制里裁出圆钮那一块）。 */
     var settingsCardSnapshot by mutableStateOf<TransitionLayerSnapshot?>(null)
     /** 形变期间的整屏背景快照：独立缩放 + 模糊，复刻详情页那套。 */
     var settingsBackgroundSnapshot by mutableStateOf<TransitionLayerSnapshot?>(null)
     val settingsBackgroundScale = Animatable(1f)
     val settingsPageBlurRadius = Animatable(0f)
+    /** 普通退出（没有源圆钮可缩回）：复刻 OOBE 收尾的「缩小 + 模糊 + 淡出」。 */
+    val settingsExitAlphaProgress = Animatable(0f)
+    val settingsExitScaleProgress = Animatable(0f)
 
     var isDraggingCard by mutableStateOf(false)
     // 被浮层顶替的 (课程 id, 周次)。必须带周次：多周课在每一周都是同一条记录，
@@ -737,7 +750,8 @@ class CourseScheduleAppState {
             return if (target >= 1 && target != live) target else live
         }
 
-    val viewingIsHoliday get() = viewModel.isWeekHoliday(currentViewingWeek)
+    val viewingIsHoliday get() =
+        ScheduleWeekContent.isHoliday(currentViewingWeek, totalWeeks, weeksWithContent)
 
     // 主界面切页不做圆角裁切：各 tab 页都方角铺满。
     // 平板（rail）走自己的缩放 / 模糊淡入淡出转场（见 TabletTabTransitionSpec），
@@ -1370,6 +1384,8 @@ class CourseScheduleAppState {
         val rect = settingsButtonRect ?: return
         if (rect.width <= 0f || rect.height <= 0f || settingsMorphActive) return
         settingsMorphStarted = false
+        // 冻结设置圆钮按压态：快照拍静止按钮，图标大小与退出末帧的真实按钮一致。
+        settingsPressFrozen = true
         coroutineScope.launch {
             // 源钮还在屏上：整屏录制里包含它，只截它那一块当卡片快照
             prepareMainContentLayer()

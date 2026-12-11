@@ -53,9 +53,10 @@ import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.ImportStr
 import com.haooz.chedule.i18n.TimeCfgStr
 import com.haooz.chedule.i18n.orDefaultName
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.chedule.ui.components.pageTopExtra
 import com.haooz.chedule.ui.components.text.material.Text as Text
+import com.haooz.chedule.ui.components.overlayCardColors
 import com.haooz.chedule.ui.utils.TransitionLayerSnapshot
 import com.haooz.chedule.ui.utils.isAppDarkTheme
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
@@ -74,10 +75,11 @@ import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
 import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
+import com.haooz.nexioui.overlaydialog.LocalNexioDialogContentBackdrop
 import com.haooz.nexioui.overlaydialog.OverlayDialog
 import com.haooz.nexioui.arrowpreference.ArrowPreference
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 
 data class TimeConfigCardBounds(
@@ -172,7 +174,7 @@ fun CourseTimeSettingsScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
-                        .overScrollVertical()
+                        .scrollEdge(listState, scrollBehavior)
                         .scrollEndHaptic(
                             hapticFeedbackType = HapticFeedbackType.TextHandleMove
                         )
@@ -447,7 +449,8 @@ fun CourseTimeSettingsScreen(
             if (availableSchedules.isEmpty()) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    insideMargin = PaddingValues(0.dp)
+                    insideMargin = PaddingValues(0.dp),
+                    colors = overlayCardColors()
                 ) {
                     Text(
                         TimeCfgStr.noScheduleToCopy(),
@@ -482,14 +485,15 @@ fun CourseTimeSettingsScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     insideMargin = PaddingValues(0.dp),
-                    colors = CardDefaults.defaultColors(color = if (isAppDarkTheme()) Color.White.copy(0.1f) else Color.Black.copy(0.06f)),
+                    colors = overlayCardColors(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        OverlayDropdownMenu(
+                        OptionDropdownMenu(
                             title = TimeCfgStr.selectSchedule(),
                             entry = copyEntry,
                             collapseOnSelection = true,
-                            liquidGlassBackdrop = liquidGlassBackdrop,
+                            // 采样对话框自身内容层：面板内容 + 面板玻璃背后的页面一起采
+                            liquidGlassBackdrop = LocalNexioDialogContentBackdrop.current ?: liquidGlassBackdrop,
                             dropdownColors = liquidGlassDropdownColors,
                         )
                     }

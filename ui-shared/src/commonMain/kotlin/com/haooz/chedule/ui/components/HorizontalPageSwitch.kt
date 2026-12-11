@@ -1,5 +1,6 @@
 package com.haooz.chedule.ui.components
 
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -30,8 +32,11 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Constraints
+import com.haooz.chedule.ui.utils.skipDrawWhen
 import kotlin.math.abs
 
 /**
@@ -259,6 +264,92 @@ private fun Modifier.horizontalPageDragGesture(
     }
 }
 
+/**
+ * 顶栏区域的手势
+ *
+ * @param state 被驱动的翻页状态；null（平板 / 班次）时只拦纵向
+ * @param onGestureEnd 松手落点页
+ */
+@Composable
+fun Modifier.topBarPageDrag(
+    state: PageSwitchState?,
+    onGestureEnd: (Int) -> Unit = {},
+): Modifier {
+    val latestState = rememberUpdatedState(state)
+    val latestEnd = rememberUpdatedState(onGestureEnd)
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    // 一页的宽度 = 屏幕宽，不是这个节点自己的宽：顶栏是满宽，但「更多」那颗按钮只有 42dp，
+    // 用节点宽当分母会把位移放大十几倍
+    val pageWidthPx = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.width.toFloat().coerceAtLeast(1f)
+    }
+    return this
+        .onGloballyPositioned { coords[0] = it }
+        .pointerInput(Unit) {
+            fun rootOf(offset: Offset): Offset {
+                val c = coords[0]
+                return if (c != null && c.isAttached) c.localToRoot(offset) else offset
+            }
+            awaitPointerEventScope {
+                val slop = viewConfiguration.touchSlop
+                while (true) {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    val downRoot = rootOf(down.position)
+                    var dragging = false
+                    var blocking = false
+                    var lastX = downRoot.x
+                    var lastT = down.uptimeMillis
+                    var velocity = 0f
+                    val widthPx = pageWidthPx
+
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val p = rootOf(change.position)
+                        val totalX = p.x - downRoot.x
+                        val totalY = p.y - downRoot.y
+                        if (!dragging && !blocking) {
+                            val target = latestState.value
+                            if (target != null && abs(totalX) > slop && abs(totalX) > abs(totalY) * 1.2f) {
+                                dragging = true
+                                target.beginDrag()
+                                // 判定前累计的位移一次性补上，页面不会落后手指一截
+                                target.dragBy(-totalX / widthPx)
+                                lastX = p.x
+                                lastT = change.uptimeMillis
+                                change.consume()
+                            } else if (abs(totalY) > slop) {
+                                // 纵向滚动已接管本次手势，之后就算手指拐回来也不翻页
+                                blocking = true
+                                change.consume()
+                            }
+                        } else if (dragging) {
+                            val dx = p.x - lastX
+                            val dt = (change.uptimeMillis - lastT).coerceAtLeast(1L)
+                            velocity = dx / dt * 1000f
+                            latestState.value?.dragBy(-dx / widthPx)
+                            lastX = p.x
+                            lastT = change.uptimeMillis
+                            change.consume()
+                        } else {
+                            change.consume()
+                        }
+                    }
+                    if (dragging) {
+                        val target = latestState.value
+                        if (target != null) {
+                            latestEnd.value(target.release(-velocity / widthPx, widthPx))
+                        }
+                    }
+                }
+            }
+        }
+}
+
 /** 窗口内的页按屏宽并排摆放，坐标用绝对页号。 */
 @Composable
 private fun Pages(
@@ -281,8 +372,15 @@ private fun Pages(
                 key(index) {
                     // 首次入窗时离锚点 >= 2 的页一定在屏外，分帧组合，避免整页挤进一帧
                     val staged = remember { abs(index - anchor) >= 2 }
+                    // 屏外的邻页只占着窗外的位置：不挡绘制的话，滚动时它也跟着整窗重画、
+                    // 里面的采样层也跟着重录，付的是没有像素回报的整页成本。
+                    // 判定在 draw 阶段做，滑动中两页重叠的那段时间照常画。
+                    val offscreen: () -> Boolean = {
+                        val gap = index - state.visual
+                        gap <= -1f || gap >= 1f
+                    }
                     // 一页 = 一个 measurable
-                    Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().skipDrawWhen(offscreen)) {
                         if (staged) StagedPageMount { content(index) } else content(index)
                     }
                 }

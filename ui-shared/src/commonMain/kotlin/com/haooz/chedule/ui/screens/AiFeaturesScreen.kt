@@ -42,7 +42,7 @@ import com.haooz.chedule.data.platform.createHttpService
 import com.haooz.chedule.i18n.AiStr
 import com.haooz.chedule.i18n.McpStr
 import com.haooz.chedule.i18n.L
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.nexioui.cardexpand.CardExpand
 import com.haooz.nexioui.progressbar.ProgressBar
 import com.haooz.chedule.ui.components.SettingInputRow
@@ -67,8 +67,8 @@ import com.haooz.nexioui.topappbar.SharedScrollBehavior
 import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 
 /**
  * 「AI 功能」页：免费额度 + 自带服务商（BYOK）+ 功能入口。额度来自 `/api/ai/capabilities`（按 device_id 计）；BYOK 只改本机配置，开启后通知精简与教务导入直连用户服务商，不占免费额度。
@@ -183,16 +183,17 @@ fun AiFeaturesScreen(
     }
 
     Scaffold(topBar = {}) { paddingValues ->
+        val contentScroll = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(contentScroll, scrollBehavior)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .collapsibleTopInset(scrollBehavior)
                 .then(
                     scrollBehavior?.let { Modifier.nestedScroll(it.nestedScrollConnection) } ?: Modifier,
                 )
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(contentScroll)
                 .padding(
                     start = horizontalPadding,
                     end = horizontalPadding,
@@ -277,7 +278,7 @@ fun AiFeaturesScreen(
             Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // 服务商：默认「每日免费 AI」，其余为预设 + 自定义
-                    OverlayDropdownMenu(
+                    OptionDropdownMenu(
                         title = AiStr.providerLabel(),
                         entry = DropdownEntry(
                             items = AiProviders.presets.map { preset ->
@@ -359,7 +360,7 @@ fun AiFeaturesScreen(
                             CardExpand(visible = !isCustomProvider) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     // 预设服务商：模型也给下拉，避免用户记模型名
-                                    OverlayDropdownMenu(
+                                    OptionDropdownMenu(
                                         title = AiStr.byokModel(),
                                         entry = DropdownEntry(
                                             items = providerPreset.models.map { name ->

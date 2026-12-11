@@ -32,8 +32,9 @@ import com.haooz.chedule.data.appearance.ThemeMode
 import com.haooz.chedule.i18n.CommonStr
 import com.haooz.chedule.i18n.SchedStr
 import com.haooz.chedule.ui.activities.classschedule.ScheduleViewMode
-import com.haooz.chedule.ui.basic.OverlayDropdownMenu
+import com.haooz.nexioui.dropdown.OptionDropdownMenu
 import com.haooz.chedule.ui.components.sheetContentBottomInset
+import com.haooz.chedule.ui.components.overlayCardColor
 import com.haooz.chedule.ui.utils.TodayViewMode
 import com.haooz.chedule.ui.utils.isAppDarkTheme
 import com.haooz.nexioui.blurbottomsheet.BlurBottomSheet
@@ -49,10 +50,10 @@ import com.haooz.nexioui.dropdown.DropdownItem
 import com.haooz.nexioui.icon.NexioIcons
 import com.haooz.nexioui.icon.extended.Close
 import com.haooz.nexioui.iconbutton.IconButton
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 import com.haooz.nexioui.switchpreference.SwitchPreference
 import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.softglass.backdrop.GlassBackdrop
 import kotlin.math.roundToInt
 
@@ -103,8 +104,7 @@ internal fun SheetCard(content: @Composable () -> Unit) {
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
         colors = CardDefaults.defaultColors(
-            color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh
-            else if (isAppDarkTheme()) Color(0xFF303030) else Color(0xFFFFFFFF),
+            color = overlayCardColor(),
             contentColor = NexioTheme.colorScheme.onSurface
         ),
     ) { content() }
@@ -119,7 +119,7 @@ private fun SheetDropdown(
     dropdownColors: DropdownColors,
     enabled: Boolean = true,
 ) {
-    OverlayDropdownMenu(
+    OptionDropdownMenu(
         title = title,
         entry = entry,
         enabled = enabled,
@@ -164,8 +164,7 @@ internal fun CustomizeSheetHost(
                         else -> Modifier.height(defaultContentHeight)
                     }
                 )
-                // 与列表滚动相关的修饰符必须在外层：否则越界回弹会被计入 contentOffset
-                .overScrollVertical()
+                .scrollEdge(contentScroll)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .verticalScroll(contentScroll)
                 .sheetContentBottomInset(isTablet),
@@ -194,6 +193,7 @@ internal fun CustomizeSheetHost(
             show = show,
             title = title,
             onDismissRequest = onDismiss,
+            liquidGlassBackdrop = fallbackBackdrop,
             startAction = startAction,
             contentRecordKey = contentRecordKey,
             contentMustRecord = contentMustRecord,
@@ -491,47 +491,6 @@ internal fun CustomizeSheetContent(
 
     SheetCard {
         Column {
-            val viewModeEntry = DropdownEntry(
-                items = listOf(
-                    DropdownItem(
-                        text = SchedStr.viewAsWeek(),
-                        selected = scheduleViewMode == ScheduleViewMode.WEEK,
-                        onClick = { onScheduleViewModeChange(ScheduleViewMode.WEEK) }
-                    ),
-                    DropdownItem(
-                        text = SchedStr.viewAsTimeline(),
-                        selected = scheduleViewMode == ScheduleViewMode.TIMELINE,
-                        onClick = { onScheduleViewModeChange(ScheduleViewMode.TIMELINE) }
-                    ),
-                )
-            )
-            SheetDropdown(
-                title = SchedStr.viewAs(),
-                entry = viewModeEntry,
-                fallbackBackdrop = fallbackBackdrop,
-                dropdownColors = dropdownColors,
-            )
-            // 今日页可独立选视图
-            val todayViewModeEntry = DropdownEntry(
-                items = listOf(
-                    DropdownItem(
-                        text = SchedStr.viewAsWeek(),
-                        selected = todayViewMode == TodayViewMode.WEEK,
-                        onClick = { onTodayViewModeChange(TodayViewMode.WEEK) }
-                    ),
-                    DropdownItem(
-                        text = SchedStr.viewAsTimeline(),
-                        selected = todayViewMode == TodayViewMode.TIMELINE,
-                        onClick = { onTodayViewModeChange(TodayViewMode.TIMELINE) }
-                    ),
-                )
-            )
-            SheetDropdown(
-                title = SchedStr.todayViewAs(),
-                entry = todayViewModeEntry,
-                fallbackBackdrop = fallbackBackdrop,
-                dropdownColors = dropdownColors,
-            )
             // 时间轴没有节次网格：两个开关在时间轴下置灰
             SwitchPreference(
                 title = SchedStr.weekGridLines(),

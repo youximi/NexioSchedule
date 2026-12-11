@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.haooz.chedule.data.holiday.HolidayEntry
+import com.haooz.chedule.data.repo.ScheduleWeekContent
 import com.haooz.chedule.data.util.lengthOfMonth
 import com.haooz.chedule.data.util.todayLocalDate
 import com.haooz.chedule.i18n.SettingsStr
@@ -116,8 +117,8 @@ import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.checkboxpreference.CheckboxLocation
 import com.haooz.nexioui.checkboxpreference.CheckboxPreference
 import com.haooz.nexioui.theme.NexioTheme
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.softglass.backdrop.GlassBackdrop
 import androidx.compose.ui.graphics.Color as ComposeColor
 
@@ -437,6 +438,11 @@ fun SettingsScreen(
     /** 是否显示「桌面小部件」入口（鸿蒙无小组件能力）。 */
     showWidgetEntry: Boolean = true,
     /**
+     * 本机应用商店是否已上架本应用（Android 按机型判定）。
+     * 只影响搜索索引：未上架时「应用商店更新」那行不渲染，索引里也不该出现。
+     */
+    canOpenAppStore: () -> Boolean = { false },
+    /**
      * 是否显示「排班模式」入口。
      * 传 false 时 isShiftMode 必为 false；进入与退出两处都挡，防止状态被外部置起。
      */
@@ -454,6 +460,9 @@ fun SettingsScreen(
     val totalWeeks by viewModel.totalWeeks.collectAsState()
     val currentWeek by viewModel.currentWeek.collectAsState()
     val isSemesterStarted by viewModel.isSemesterStarted.collectAsState()
+    val weeksWithContent by viewModel.weeksWithContent.collectAsState()
+    // 与顶栏同一口径：这一周没有任何课程/日程就算放假，而不是只看「超出总周数」
+    val isHoliday = ScheduleWeekContent.isHoliday(currentWeek, totalWeeks, weeksWithContent)
     val classStartTime by viewModel.classStartTime.collectAsState()
     val scheduleNames by scheduleViewModel.scheduleNames.collectAsState()
     // 不可在 forEach 内 collectAsState：remember 槽位会随课表增删错位
@@ -486,6 +495,7 @@ fun SettingsScreen(
             // iOS 走 App Store 更新：入口整个不渲染（平板左栏也要挡）
             showUpdateSettings = showUpdateSettings,
             showWidgetEntry = showWidgetEntry,
+            canOpenAppStore = canOpenAppStore,
         )
         return
     }
@@ -502,6 +512,9 @@ fun SettingsScreen(
     val searchQuery = search.query
     val searchExpanded = search.expanded
     val searchEnabled = showSearch && !isShiftMode
+    // 设备静态能力：查一次即可，不必每敲一个字都去问系统
+    val islandCapable = remember { isIslandSupported() }
+    val appStoreCapable = remember { canOpenAppStore() }
     // 点开搜索框时收起大标题（与教务导入页同一交互）
     LaunchedEffect(searchExpanded) {
         if (searchExpanded) settingsScrollBehavior?.collapse() else search.query = ""
@@ -518,7 +531,18 @@ fun SettingsScreen(
                     .nestedScroll(it.nestedScrollConnection)
             } ?: Modifier
         }
-        val searchResults = if (searchExpanded) searchSettings(searchQuery) else emptyList()
+        val searchResults = if (searchExpanded) {
+            // 索引按本机可见性现算：只搜得到这台机器上真的有的设置项
+            searchSettings(
+                searchQuery,
+                settingsSearchIndexFor(
+                    showUpdate = showUpdateSettings,
+                    showWidget = showWidgetEntry,
+                    appStoreListed = appStoreCapable,
+                    islandSupported = islandCapable,
+                ),
+            )
+        } else emptyList()
         // 搜索时设置项整体淡出，让位给结果层
         val contentAlpha by animateFloatAsState(
             targetValue = if (searchExpanded) 0f else 1f,
@@ -546,14 +570,12 @@ fun SettingsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .scrollEdge(listState, settingsScrollBehavior)
                 .scrollEndHaptic(
                     hapticFeedbackType = HapticFeedbackType.TextHandleMove
                 )
                 .graphicsLayer { alpha = contentAlpha }
-                // 采样连接必须最贴近列表：顺序与备份页 / 节假日页一致。
-                // 反了（nestedScroll 在外、overScroll 在内）会让越界拉伸算进 consumed，
-                // 把 contentOffset 顶成正值，之后要先把这截「还清」材质才亮 —— 就是「滑挺远才出玻璃」。
+                // 顺序固定：scrollEdge 在外、nestedScroll 最贴近列表，与备份页 / 节假日页一致。
                 .then(scrollBehaviorModifier),
             contentPadding = PaddingValues(
                 start = tabletHorizontalPadding,
@@ -568,7 +590,7 @@ fun SettingsScreen(
                     !isSemesterStarted -> SettingsStr.scheduleSettingsIdleSummary(
                         classStartTime, SettingsStr.notStarted(), totalWeeks
                     )
-                    currentWeek > totalWeeks -> SettingsStr.scheduleSettingsIdleSummary(
+                    isHoliday -> SettingsStr.scheduleSettingsIdleSummary(
                         classStartTime, SettingsStr.onBreak(), totalWeeks
                     )
                     else -> SettingsStr.scheduleSettingsSummary(

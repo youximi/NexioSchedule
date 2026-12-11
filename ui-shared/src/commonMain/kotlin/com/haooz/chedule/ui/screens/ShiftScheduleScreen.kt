@@ -63,6 +63,7 @@ import com.haooz.chedule.ui.utils.schedulePageBackgroundColor
 import com.haooz.chedule.viewmodel.ShiftViewModel
 import com.haooz.softglass.shape.ContinuousRoundedRectangle
 import com.haooz.chedule.ui.components.sheetContentBottomInset
+import com.haooz.chedule.ui.components.overlayCardColor
 import com.haooz.nexioui.card.Card
 import com.haooz.nexioui.card.CardDefaults
 import com.haooz.nexioui.topappbar.SharedScrollBehavior
@@ -72,7 +73,7 @@ import com.haooz.nexioui.blurbottomsheet.BlurBottomSheetTablet
 import com.haooz.nexioui.blurbottomsheet.LocalBlurBottomSheetContentExpanded
 import com.haooz.nexioui.theme.NexioTheme
 import com.haooz.nexioui.card.PressFeedbackType
-import com.haooz.nexioui.overscroll.overScrollVertical
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 
 internal data class ShiftSchedulePageDayRangeKey(
@@ -194,7 +195,11 @@ fun ShiftScheduleScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .then(LocalPageStartPadding.current)
-                .overScrollVertical()
+                // 只让当前页接管材质判据：HorizontalPageSwitch 会预组合邻页，邻页的位置不算数
+                .scrollEdge(
+                    scrollState,
+                    if (page == pageState.currentPage) scheduleScrollBehavior else null,
+                )
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .then(
                     if (scheduleScrollBehavior != null) Modifier.nestedScroll(scheduleScrollBehavior.nestedScrollConnection)
@@ -307,7 +312,7 @@ fun ShiftScheduleScreen(
                     if (LocalBlurBottomSheetContentExpanded.current) Modifier.fillMaxHeight()
                     else Modifier,
                 )
-                .overScrollVertical()
+                .scrollEdge(detailScroll)
                 .scrollEndHaptic(
                     hapticFeedbackType = HapticFeedbackType.TextHandleMove
                 )
@@ -326,7 +331,7 @@ fun ShiftScheduleScreen(
                     pressFeedbackType = PressFeedbackType.None,
                     showIndication = true,
                     colors = CardDefaults.defaultColors(
-                        color = if (NexioTheme.isDynamicColor) NexioTheme.colorScheme.surfaceContainerHigh else if (isDark) Color(0xFF303030) else Color(0xFFFFFFFF),
+                        color = overlayCardColor(),
                         contentColor = NexioTheme.colorScheme.onSurface
                     )
                 ) {
@@ -357,7 +362,10 @@ fun ShiftScheduleScreen(
     chrome?.let { c ->
         PageLockedTopBarTheme(c.forcedDarkTheme) {
             Box(Modifier.then(
-                if (glassLayersEnabled && topBarLayerWanted) Modifier.layerBackdrop(topBarBackdrop) else Modifier
+                // 门控已保证只在「更多」菜单展开期间挂层，菜单本体逐帧在动
+                if (glassLayersEnabled && topBarLayerWanted) {
+                    Modifier.layerBackdrop(topBarBackdrop, alwaysRecord = true)
+                } else Modifier
             )) {
             ScheduleTopBar(
                 visible = true,
@@ -410,10 +418,8 @@ fun ShiftScheduleScreen(
                     enabled = menu.enabled,
                     scheduleMoreNative = menu.native,
                     todayMoreNative = true,
-                    onJumpWeek = c.onJumpWeek,
                     onCourseManage = c.onCourseManage,
                     onEnterCustomize = c.onEnterCustomize,
-                    onJumpToDate = {},
                 )
             }
         }

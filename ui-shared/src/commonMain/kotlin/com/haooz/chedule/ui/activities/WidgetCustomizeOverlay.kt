@@ -80,7 +80,7 @@ import com.haooz.nexioui.icon.extended.Image
 import com.haooz.nexioui.interaction.InteractiveHighlight
 import com.haooz.nexioui.motion.CustomizePageEasing
 import com.haooz.nexioui.navigationback.NavigationBackHandlerFor
-import com.haooz.nexioui.overscroll.overScrollVertical
+import com.haooz.nexioui.scrolledge.scrollEdge
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
 import com.haooz.nexioui.theme.NexioTheme
 import com.haooz.nexioui.window.isTabletWidth
@@ -579,6 +579,7 @@ fun WidgetCustomizeOverlay(
 
         WidgetCustomizeSheet(
             visible = showSheet,
+            liquidGlassBackdrop = glassBackdrop,
             themeMode = themeMode,
             onThemeModeChange = {
                 themeMode = it
@@ -719,6 +720,7 @@ private fun WidgetCustomizeSheet(
     hasWallpaper: Boolean,
     onHeightChange: (Float) -> Unit,
     onDismiss: () -> Unit,
+    liquidGlassBackdrop: GlassBackdrop? = null,
 ) {
     val isTablet = isTabletWidth()
     val contentScroll = rememberScrollState()
@@ -726,7 +728,7 @@ private fun WidgetCustomizeSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .overScrollVertical()
+                .scrollEdge(contentScroll)
                 .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove)
                 .verticalScroll(contentScroll)
                 .sheetContentBottomInset(isTablet)
@@ -843,6 +845,7 @@ private fun WidgetCustomizeSheet(
         BlurBottomSheet(
             show = visible,
             title = SchedStr.customize(),
+            liquidGlassBackdrop = liquidGlassBackdrop,
             onDismissRequest = onDismiss,
             startAction = { SheetCloseButton(onClick = onDismiss) },
             contentRecordKey = contentRecordKey,

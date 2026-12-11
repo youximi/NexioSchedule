@@ -99,6 +99,7 @@ import com.haooz.nexioui.cardexpand.CardExpand
 import com.haooz.chedule.ui.components.cardRevealLayer
 import com.haooz.chedule.ui.components.rememberCardRevealState
 import com.haooz.chedule.ui.components.text.material.Text
+import com.haooz.chedule.ui.components.overlayCardColors
 import com.haooz.nexioui.interaction.InteractiveHighlight
 import com.haooz.softglass.GlassEnvironment
 import com.haooz.chedule.ui.glass.ScheduleSoftGlassStyle
@@ -159,11 +160,10 @@ import com.haooz.nexioui.icon.extended.Forward
 import com.haooz.nexioui.icon.extended.MoveFile
 import com.haooz.nexioui.icon.extended.Show
 import com.haooz.nexioui.topappbar.CollapsibleTopAppBar
-import com.haooz.nexioui.topappbar.CollapsibleTopAppBarDefaults
 import com.haooz.nexioui.progressiveblurtopbar.ProgressiveBlurTopBar
-import com.haooz.nexioui.topappbar.collapsibleTopInset
 import com.haooz.nexioui.window.isTabletWidth
 import com.haooz.nexioui.topappbar.rememberSharedScrollBehavior
+import com.haooz.nexioui.topappbar.topBarContentTopPadding
 import com.haooz.nexioui.topbarmaterial.rememberTopBarMaterialState
 import com.haooz.nexioui.overlaydialog.overlayDialogBackdrop
 import com.haooz.nexioui.overlaydialog.OverlayDialog
@@ -172,8 +172,8 @@ import com.haooz.nexioui.checkboxpreference.CheckboxPreference
 import com.haooz.nexioui.theme.NexioTheme
 import com.haooz.nexioui.navigationback.NavigationBackHandlerFor
 import com.haooz.nexioui.card.PressFeedbackType
-import com.haooz.nexioui.overscroll.overScrollVertical
 import com.haooz.nexioui.scrollhaptic.scrollEndHaptic
+import com.haooz.nexioui.scrolledge.scrollEdge
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -733,7 +733,7 @@ fun SwitchScheduleScreen(
             },
             bottomBar = {
                 var navBarVisible by remember { mutableStateOf(false) }
-                // 滑动选择状态（LiquidGlassDropdownMenu 同款单一状态）
+                // 滑动选择状态（MorphDropdownMenu 同款单一状态）
                 val dragSelect = remember { BottomBarDragSelectState() }
                 // 胶囊水平内边距：既是内容留白，也是滑选格子换算的左缘
                 // （与下方 capsule 的 padding(horizontal = ...) 同一个值，改这里两处一起变）
@@ -1030,7 +1030,7 @@ fun SwitchScheduleScreen(
                     }
                 }
             },
-        ) { paddingValues ->
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1135,22 +1135,20 @@ fun SwitchScheduleScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                            .overScrollVertical()
+                            .scrollEdge(listState, scrollBehavior)
                             .scrollEndHaptic(
                                 hapticFeedbackType = HapticFeedbackType.TextHandleMove
                             )
-                            // 内嵌没有手机式折叠顶栏，collapsibleTopInset/nestedScroll 会干扰列表滚动
+                            // 内嵌没有手机式折叠顶栏，折叠让位与 nestedScroll 会干扰列表滚动
                             .then(
                                 if (embedded) Modifier
-                                else Modifier
-                                    .collapsibleTopInset(scrollBehavior)
-                                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                                else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
                             ),
                         contentPadding = PaddingValues(
                             start = tabletHorizontalPadding,
                             end = tabletHorizontalPadding,
-                            top = contentTopPadding
-                                ?: (paddingValues.calculateTopPadding() + CollapsibleTopAppBarDefaults.CollapsedHeight - 70.dp),
+                            // 顶栏在本页 Scaffold 里，按「状态栏 + 顶栏高」算，不用 paddingValues
+                            top = contentTopPadding ?: topBarContentTopPadding(scrollBehavior),
                             bottom = 60.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1922,16 +1920,12 @@ private fun MoveTargetRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit
 ) {
-    val cancelButtonColors = ButtonDefaults.textButtonColors()
-    val rowColor = remember(cancelButtonColors) {
-        cancelButtonColors.color.copy(alpha = cancelButtonColors.alpha)
-    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 16.dp,
         showIndication = true,
         insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        colors = CardDefaults.defaultColors(color = rowColor),
+        colors = overlayCardColors(),
         onClick = onClick
     ) {
         Row(
@@ -1974,7 +1968,7 @@ private class BottomBarItemEntry {
 }
 
 /**
- * 底栏滑动选择状态，与 `LiquidGlassDropdownMenu` 的跟手滑选同款单一状态设计：
+ * 底栏滑动选择状态，与 `MorphDropdownMenu` 的跟手滑选同款单一状态设计：
  * 按下即命中 → 逐帧改命中 → 松手执行；点按 = 滑动距离为 0 的滑选，共用同一条路径。
  * 因此条目上不能再挂 detectTapGestures/clickable：两个手势状态互相抢事件会跳状态
  * （无障碍改走 semantics onClick）。

@@ -16,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Density
 import com.haooz.softglass.backdrop.GlassBackdrop
 import com.haooz.softglass.backdrop.GlassEffectScope
@@ -26,7 +26,7 @@ import com.haooz.softglass.backdrop.effects.runtimeShaderEffect
 import com.haooz.softglass.glass.SOFT_GLASS_LIVE_SHADER
 import com.haooz.softglass.glass.SoftGlassBackdrop
 import com.haooz.softglass.glass.SoftGlassStyle
-import com.haooz.softglass.glass.applySoftGlass
+import com.haooz.softglass.glass.applySoftGlassLive
 import com.haooz.softglass.glass.glassBlurRadiusForSigma
 import com.haooz.softglass.glass.prepareSoftGlassBackdrop
 import com.haooz.softglass.glass.softGlass
@@ -93,28 +93,25 @@ fun Modifier.softGlassBackdrop(
     val blurSigmaState = rememberUpdatedState(blurSigmaPx)
     // lambda 引用必须稳定：drawBackdrop 按引用比较 shape，每次重组新建会让节点重录采样层
     val shapeProvider: () -> Shape = remember(shape) { { shape } }
+    val redrawInDraw: DrawScope.() -> Unit = remember { { redrawState.value() } }
     val effects: GlassEffectScope.() -> Unit = remember(radiusPx) {
         {
-            redrawState.value()
             val s = styleState.value
-            // Mirror 让边缘不退化成一圈硬边。σ 口径（浮层对齐卡片）要先换回 BlurEffect 半径
             val sigma = blurSigmaState.value
-            blur(
-                if (sigma != null) glassBlurRadiusForSigma(sigma) else s.smallBlurRadius,
-                TileMode.Mirror,
-            )
-            padding = 0f
+            val radius = if (sigma != null) glassBlurRadiusForSigma(sigma) else s.smallBlurRadius
+            blur(radius)
             runtimeShaderEffect(
-                // key 只认字符串：尺寸不同必须分开，否则同帧多张卡的 uniform 会互相覆盖
                 key = "NexioSoftGlassLiveCourseCard_" +
-                    "${size.width.toInt()}x${size.height.toInt()}",
+                    "${size.width.toInt()}x${size.height.toInt()}" +
+                    "_p${padding.toInt()}",
                 shaderString = SOFT_GLASS_LIVE_SHADER,
                 uniformShaderName = "content",
             ) {
-                applySoftGlass(
+                applySoftGlassLive(
                     style = s,
-                    width = size.width,
-                    height = size.height,
+                    panelWidth = size.width,
+                    panelHeight = size.height,
+                    padding = padding,
                     radiusPx = radiusPx,
                 )
             }
@@ -126,7 +123,7 @@ fun Modifier.softGlassBackdrop(
         shape = shapeProvider,
         effects = effects,
         // 网格卡片那条静态路径没有投影，浮层要当同一块材质就不能自带一层默认阴影
-        onDrawSurface = null,
+        onDrawSurface = redrawInDraw,
     )
 }
 

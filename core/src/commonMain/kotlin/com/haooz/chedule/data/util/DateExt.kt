@@ -22,6 +22,15 @@ fun nowLocalTime(): LocalTime = Clock.System.now().toLocalDateTime(TimeZone.curr
 
 fun nowLocalDateTime(): LocalDateTime = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
 
+/** ISO 时间（带偏移，如 `2026-12-08T00:19:12+08:00`）→ 本地「2026-12-08 00:19」；解析失败返回 null。 */
+fun isoLocalDateTimeText(iso: String): String? {
+    val instant = runCatching { Instant.parse(iso.trim()) }.getOrNull() ?: return null
+    val local = instant.toLocalDateTime(TimeZone.currentSystemDefault())
+    fun Int.pad2() = toString().padStart(2, '0')
+    val month = local.month.number.pad2()
+    return "${local.year}-$month-${local.day.pad2()} ${local.hour.pad2()}:${local.minute.pad2()}"
+}
+
 /** 由 epoch 毫秒取本地时间。 */
 fun localDateTimeAt(epochMillis: Long): LocalDateTime =
     Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())
@@ -44,8 +53,8 @@ val LOCAL_DATE_MIN: LocalDate = LocalDate(-999_999, 1, 1)
 val LOCAL_DATE_MAX: LocalDate = LocalDate(999_999, 12, 31)
 
 /** epoch-day 下限/上限，供 `CourseScheduleDateBounds` 做数值钳制。 */
-val LOCAL_DATE_MIN_EPOCH_DAY: Long = LOCAL_DATE_MIN.toEpochDays().toLong()
-val LOCAL_DATE_MAX_EPOCH_DAY: Long = LOCAL_DATE_MAX.toEpochDays().toLong()
+val LOCAL_DATE_MIN_EPOCH_DAY: Long = LOCAL_DATE_MIN.toEpochDays()
+val LOCAL_DATE_MAX_EPOCH_DAY: Long = LOCAL_DATE_MAX.toEpochDays()
 
 // kotlinx-datetime 的 toEpochDays() 返回 Int、fromEpochDays() 也收 Int，
 // 与 java.time 的 Long 版本不同，越界值会被静默回绕，所以统一走下面这个带检查的版本。

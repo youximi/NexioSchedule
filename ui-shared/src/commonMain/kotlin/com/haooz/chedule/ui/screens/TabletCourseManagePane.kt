@@ -70,6 +70,7 @@ fun TabletCourseManagePane(
 ) {
     val courses by viewModel.courses.collectAsState()
     val sectionTimes by settingsViewModel.sectionTimes.collectAsState()
+    val totalWeeks by viewModel.totalWeeks.collectAsState()
 
     // 选中课程名：默认第一门；被删掉后回落到第一门
     // 用中文拼音排序，与左栏卡片顺序保持一致（否则左栏看到的顺序和右栏切换顺序对不上）
@@ -141,7 +142,7 @@ fun TabletCourseManagePane(
                         // 无材质档：玻璃全关，采样录屏层不挂
                         .then(
                             if (com.haooz.chedule.ui.utils.AppMaterialSettings.isNoneTier()) Modifier
-                            else Modifier.layerBackdrop(leftBackdrop)
+                            else Modifier.layerBackdrop(leftBackdrop, alwaysRecord = true)
                         )
                 ) {
                     CourseManageScreen(
@@ -247,6 +248,7 @@ fun TabletCourseManagePane(
                             dialogBackdrop = liquidGlassBackdrop,
                             // 右栏内容顶距与左栏 chromeTop 对齐（状态栏 + 52 + 24）
                             contentTopPadding = chromeTop,
+                            totalWeeks = totalWeeks,
                         )
                     }
                 }

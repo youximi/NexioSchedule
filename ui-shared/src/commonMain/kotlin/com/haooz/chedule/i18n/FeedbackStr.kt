@@ -37,6 +37,9 @@ object FeedbackStr {
             "1. Which page or function you opened\n" +
             "2. What you did and what went wrong\n" +
             "3. Anything else worth mentioning",
+            zhTw = "請詳細描述您遇到的問題：\n1. 開啟了某個頁面或功能\n2. 執行某個操作遇到了什麼問題\n3. 其他附加描述",
+            zhHk = "請詳細描述您遇到的問題：\n1. 開啟了某個頁面或功能\n2. 執行某個操作遇到了什麼問題\n3. 其他附加描述",
+            ja = "問題を詳しく記入してください：\n1. 開いたページや機能\n2. 行った操作と発生した問題\n3. その他補足したいこと"
     )
     val contentCounter = L("%d / %d", "%d / %d", "%d / %d", "%d / %d", "%d / %d")
 
@@ -48,7 +51,7 @@ object FeedbackStr {
     val submitTooShort = L("再多写几个字吧（至少 5 个字）", "Please write a bit more (at least 5 characters)", "再多寫幾個字吧（至少 5 個字）", "再多寫幾個字吧（至少 5 個字）", "もう少し書いてください（5文字以上）")
 
     val successTitle = L("已收到你的反馈", "Feedback received", "已收到你的反饋", "已收到你的反饋", "フィードバックを受け取りました")
-    val successBody = L("会尽快查看。单号 %s", "We'll take a look soon. ID %s", "會盡快檢視。單號 %s", "會盡快查看。單號 %s", "できるだけ早く確認します。番号 %s")
+    val successBody = L("单号 %s", "ID %s", "單號 %s", "單號 %s", "番号 %s")
     val successHint = L("处理进展会同步到开发进度页", "Progress shows up on the roadmap page", "處理進展會同步到開發進度頁", "處理進展會同步到開發進度頁", "対応状況は開発進捗ページに反映されます")
     val writeAnother = L("再写一条", "Write another", "再寫一條", "再寫一條", "もう一件書く")
     val viewMine = L("查看我的反馈", "My feedback", "檢視我的反饋", "查看我的反饋", "自分のフィードバックを見る")
@@ -57,23 +60,23 @@ object FeedbackStr {
     // ---- 删除 ----
 
     val delete = L("删除", "Delete", "刪除", "刪除", "削除")
-    val deleteTitle = L("删除这条反馈？", "Delete this feedback?", "刪除這條反饋？", "刪除這條反饋？", "このフィードバックを削除しますか？")
-    val deleteBody = L("删除后不可恢复，开发进度里的这条也会一起移除。", "This cannot be undone and the roadmap entry will be removed too.", "刪除後不可恢復，開發進度裡的這條也會一起移除。", "刪除後不可恢復，開發進度裏的這條也會一起移除。", "削除すると元に戻せません。開発進捗のこの項目も一緒に削除されます。")
+    val deleteTitle = L("删除这条反馈？", "Delete this feedback?", "刪除這條反饋？", "刪除這條反饋？", "このフィードバックを削除してもよろしいですか？")
+    val deleteBody = L("删除后不可恢复，开发进度里的这条也会一起移除。", "This cannot be undone and the roadmap entry will be removed too.", "刪除後不可恢復，開發進度裡的這條也會一起移除。", "刪除後不可恢復，開發進度裡的這條也會一起移除。", "削除すると元に戻せません。開発進捗のこの項目も一緒に削除されます。")
     val deleteFailed = L("删除失败", "Delete failed", "刪除失敗", "刪除失敗", "削除に失敗")
 
     // ---- 我的反馈 ----
 
     val historyEmpty = L("还没有提交过反馈", "No feedback yet", "還沒有提交過反饋", "還沒有提交過反饋", "まだフィードバックを送信したことがありません")
-    val historyEmptyBody = L("遇到问题或有想法，都可以在这里告诉我们", "Tell us about any issue or idea right here", "遇到問題或有想法，都可以在這裡告訴我們", "遇到問題或有想法，都可以在這裏告訴我們", "問題やアイデアがあれば、ここからお知らせください")
-    val loading = L("正在加载…", "Loading…", "正在載入…", "正在加載…", "読み込み中…")
-    val loadFailed = L("加载失败", "Failed to load", "載入失敗", "加載失敗", "読み込みに失敗しました")
+    val historyEmptyBody = L("遇到问题或有想法，都可以在这里告诉我们", "Tell us about any issue or idea right here", "遇到問題或有想法，都可以在這裡告訴我們", "遇到問題或有想法，都可以在這裡告訴我們", "問題やアイデアがあれば、ここからお知らせください")
+    val loading = L("正在加载…", "Loading…", "正在載入…", "正在載入…", "読み込み中…")
+    val loadFailed = L("加载失败", "Failed to load", "載入失敗", "載入失敗", "読み込みに失敗しました")
     val retry = L("重试", "Retry", "重試", "重試", "再試行")
     val noTitle = L("（无标题）", "(No title)", "（無標題）", "（無標題）", "（無題）")
 
     // ---- 开发进度 ----
 
     val roadmapEmpty = L("暂时还没有公开的进度", "Nothing published yet", "暫時還沒有公開的進度", "暫時還沒有公開的進度", "公開されている進捗はまだありません")
-    val roadmapEmptyBody = L("开发中的功能和修复会在这里更新", "Work in progress will show up here", "開發中的功能和修復會在這裡更新", "開發中的功能和修復會在這裏更新", "開発中の機能や修正はここで更新されます")
+    val roadmapEmptyBody = L("开发中的功能和修复会在这里更新", "Work in progress will show up here", "開發中的功能和修復會在這裡更新", "開發中的功能和修復會在這裡更新", "開発中の機能や修正はここで更新されます")
     val filterAll = L("全部", "All", "全部", "全部", "すべて")
     val filterFeature = L("新功能", "New features", "新功能", "新功能", "新機能")
     val filterBug = L("Bug 修复", "Bug fixes", "Bug 修復", "Bug 修復", "バグ修正")

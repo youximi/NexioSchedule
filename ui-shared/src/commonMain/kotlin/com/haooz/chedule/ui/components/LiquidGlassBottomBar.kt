@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,8 +68,11 @@ import com.haooz.softglass.backdrop.shadow.Shadow
 import com.haooz.softglass.glass.BarFill
 import com.haooz.softglass.glass.BrightLargeTone
 import com.haooz.softglass.glass.SOFT_GLASS_LIVE_SHADER
-import com.haooz.softglass.glass.applySoftGlass
+import com.haooz.softglass.glass.applySoftGlassLive
 import com.haooz.softglass.shape.ContinuousCapsule
+import com.haooz.softglass.shape.G2CapsuleField
+import com.haooz.softglass.shape.G2CapsuleGeometry
+import com.haooz.softglass.shape.G2SdfCommon
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
@@ -78,7 +80,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /**
- * 液态玻璃档的底栏
+ * 液态玻璃档底栏：可见栏与选中滑块共用同一录制层做玻璃采样。
  */
 @Composable
 fun LiquidGlassBottomBar(
@@ -98,7 +100,7 @@ fun LiquidGlassBottomBar(
     val sliderBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
     val shape: () -> androidx.compose.ui.graphics.Shape = remember { { ContinuousCapsule() } }
 
-    // 底栏背景直接用应用现有的液态玻璃材质（与顶栏按钮 / 下拉面板同一套）
+    // 底栏背景复用应用液态玻璃材质（与顶栏按钮、下拉面板同一套）
     val glassBlur = AppMaterialSettings.glassBlurDp()
     val glassEffectsOn = AppMaterialSettings.glassEffectsEnabled()
     val barGlassStyle = AppMaterialSettings.chromeGlassStyle(
@@ -111,17 +113,19 @@ fun LiquidGlassBottomBar(
         remember(glassBlur, glassEffectsOn, barGlassStyle) {
             {
                 if (glassEffectsOn) {
-                    blur(glassBlur.dp.toPx(), TileMode.Mirror)
-                    padding = 0f
+                    blur(glassBlur.dp.toPx())
                     runtimeShaderEffect(
-                        key = LIQUID_BAR_GLASS_KEY,
+                        // 可见栏与录制副本尺寸差一圈，key 必须带尺寸，否则两边的 uniform 会互相覆盖
+                        key = "${LIQUID_BAR_GLASS_KEY}_" +
+                            "${size.width.toInt()}x${size.height.toInt()}_p${padding.toInt()}",
                         shaderString = SOFT_GLASS_LIVE_SHADER,
                         uniformShaderName = "content",
                     ) {
-                        applySoftGlass(
+                        applySoftGlassLive(
                             style = barGlassStyle,
-                            width = size.width,
-                            height = size.height,
+                            panelWidth = size.width,
+                            panelHeight = size.height,
+                            padding = padding,
                         )
                     }
                 }
@@ -150,7 +154,8 @@ fun LiquidGlassBottomBar(
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
         val maxTabIndex = (tabsCount - 1).coerceAtLeast(0)
-        // selectedTabIndex 不能作 remember key：调用方每次重组传新 lambda，会冲掉 currentIndex 并使 snapshotFlow 盯旧对象。
+        // selectedTabIndex 不能作 remember key：调用方每次重组传新 lambda，会冲掉 currentIndex，
+        // 并使 snapshotFlow 持有旧对象。
         val latestSelectedIndex by rememberUpdatedState(selectedTabIndex)
         var currentIndex by remember(tabsCount) {
             mutableIntStateOf(latestSelectedIndex().coerceIn(0, maxTabIndex))
@@ -233,10 +238,10 @@ fun LiquidGlassBottomBar(
             changed
         }
 
-        // ① 录制副本：与可见底栏同一位置，`tabsBackdrop` 只给他用。
+        // ① 录制副本：与可见底栏同位置，`tabsBackdrop` 仅它使用。
         // 玻璃四边各减 [CAPTURE_GLASS_INSET_X] / [CAPTURE_GLASS_INSET_Y] 画小一圈
-        // （减高减宽，不是缩放——缩放会把两端胶囊拉成椭圆）；图标几何不动，只放大。
-        // 录制副本须真实绘制，不能 alpha(0) 蒙掉：图层录制依赖这一帧真的画过。
+        // （减高减宽而非缩放，缩放会把两端胶囊拉成椭圆）；图标几何不动，只放大。
+        // 副本须真实绘制，不能 alpha(0) 蒙掉：图层录制依赖这一帧确实画过。
         Box(
             Modifier
                 .clearAndSetSemantics {}
@@ -287,6 +292,8 @@ fun LiquidGlassBottomBar(
                     backdrop = backdrop,
                     shape = shape,
                     effects = barEffects,
+                    // 与柔光档一致：底栏整体不画投影，只留选中滑块的阴影
+                    shadow = null,
                     layerBlock = {
                         val progress = dampedDragAnimation.pressProgress
                         val scale = lerp(1f, 1f + 16f.dp.toPx() / size.width, progress)
@@ -424,10 +431,46 @@ private val CAPTURE_GLASS_INSET_X = 2.5.dp
 private val CAPTURE_GLASS_INSET_Y = 2.5.dp
 
 /**
- * 底栏 / 滑块共用的 lens（移植自 AndroidLiquidGlass 的 `RoundedRectRefractionShaderString`）。
+ * 端头几何只由尺寸决定，但求值要解肩部贝塞尔（三角函数 + 开方）。
  *
- * 只做折射位移与色散，不做调色：底栏和滑块要采的是「已经渲染好的玻璃内容」。
- * 静止时 `height` 为 0，等价于原样输出。
+ * uniform 块是逐帧求值的，而底栏与滑块的尺寸在动画之外是稳定的；这里按尺寸记下最近几个结果，
+ * 命中就复用同一份几何 —— 数值不变，只是不再每帧重算。条目数覆盖「底栏 + 滑块」的常见组合。
+ */
+private object LensCapCache {
+    private const val MAX_ENTRIES = 4
+
+    private val widths = FloatArray(MAX_ENTRIES)
+    private val heights = FloatArray(MAX_ENTRIES)
+    private val values = arrayOfNulls<G2CapsuleGeometry>(MAX_ENTRIES)
+    private var count = 0
+    private var cursor = 0
+    private var hint = -1
+
+    fun of(width: Float, height: Float): G2CapsuleGeometry {
+        val last = hint
+        if (last >= 0 && widths[last] == width && heights[last] == height) {
+            return values[last]!!
+        }
+        for (i in 0 until count) {
+            if (widths[i] == width && heights[i] == height) {
+                hint = i
+                return values[i]!!
+            }
+        }
+        val geometry = G2CapsuleField.of(width, height)
+        val slot = if (count < MAX_ENTRIES) count++ else (cursor++ % MAX_ENTRIES)
+        widths[slot] = width
+        heights[slot] = height
+        values[slot] = geometry
+        hint = slot
+        return geometry
+    }
+}
+
+/**
+ * 底栏与滑块共用的 lens（移植自 AndroidLiquidGlass 的 `RoundedRectRefractionShaderString`）。
+ *
+ * 只做折射位移与色散，不调色；静止时 `height` 为 0，等价于原样输出。
  */
 private fun GlassEffectScope.liquidLens(
     key: String,
@@ -440,10 +483,13 @@ private fun GlassEffectScope.liquidLens(
         shaderString = LIQUID_LENS_SHADER,
         uniformShaderName = "content",
     ) {
-        val radius = minOf(size.width, size.height) * 0.5f
+        // 端头几何与裁剪用的 ContinuousCapsule 同源：肩部是贝塞尔而不是半圆
+        val cap = LensCapCache.of(size.width, size.height)
         setFloatUniform("size", size.width, size.height)
-        setFloatUniform("offset", 0f, 0f)
-        setFloatUniform("cornerRadii", radius, radius, radius, radius)
+        setFloatUniform("uCapEdge", cap.edgeUniform)
+        setFloatUniform("uCapR", cap.radiusUniform)
+        setFloatUniform("uCapBez", cap.bezierUniform)
+        setFloatUniform("uCapA", cap.arcStartUniform)
         setFloatUniform("refractionHeight", heightPx)
         setFloatUniform("refractionAmount", -amountPx)
         setFloatUniform("depthEffect", 1f)
@@ -451,36 +497,26 @@ private fun GlassEffectScope.liquidLens(
     }
 }
 
-private const val LIQUID_LENS_SHADER = """
+internal val LIQUID_LENS_SHADER = """
 uniform shader content;
 uniform float2 size;
-uniform float2 offset;
-uniform float4 cornerRadii;
 uniform float refractionHeight;
 uniform float refractionAmount;
 uniform float depthEffect;
 uniform float dispersion;
-
-float radiusAt(float2 c, float4 r) {
-    if (c.x >= 0.0) {
-        return c.y <= 0.0 ? r.y : r.z;
-    } else {
-        return c.y <= 0.0 ? r.x : r.w;
-    }
-}
-
-float sdRoundedRect(float2 c, float2 halfSize, float radius) {
-    float2 q = abs(c) - halfSize + radius;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-}
-
-float2 gradSdRoundedRect(float2 c, float2 halfSize, float radius) {
-    float2 q = abs(c) - halfSize + radius;
-    if (q.x > 0.0 && q.y > 0.0) {
-        return sign(c) * (q / max(length(q), 1e-4));
-    }
-    float2 g = (q.x > q.y) ? float2(1.0, 0.0) : float2(0.0, 1.0);
-    return sign(c) * g;
+uniform float uCapEdge;
+uniform float4 uCapBez;
+uniform float2 uCapA;
+uniform float uCapR;
+""" + G2SdfCommon.HELPERS_GLSL + G2CapsuleField.SDF_GLSL + """
+// 端心为原点、y 按中轴折叠后的坐标（滑块是水平胶囊）
+float lensSd(float2 p, float2 halfSize, out float2 nrm) {
+    float2 q = float2(halfSize.x - uCapR - abs(p.x), abs(p.y));
+    float2 ln;
+    float sd = capsuleEndSd(q, ln);
+    // x 折反过、y 没有：折回屏幕系时只翻 x。写反了折射会朝外采样，端头整片凸出去。
+    nrm = float2(p.x < 0.0 ? ln.x : -ln.x, p.y < 0.0 ? -ln.y : ln.y);
+    return sd;
 }
 
 float circleMap(float x) {
@@ -489,28 +525,26 @@ float circleMap(float x) {
 
 half4 main(float2 coord) {
     float2 halfSize = size * 0.5;
-    float2 centered = (coord + offset) - halfSize;
-    float radius = radiusAt(centered, cornerRadii);
+    float2 centered = coord - halfSize;
     float h = max(refractionHeight, 1e-3);
 
-    float sd = sdRoundedRect(centered, halfSize, radius);
+    float2 nrm;
+    float sd = lensSd(centered, halfSize, nrm);
     if (-sd >= h) {
         return content.eval(coord);
     }
 
     float ramp = circleMap(clamp(1.0 + sd / h, 0.0, 1.0));
     float d = ramp * refractionAmount;
-    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
-    float2 grad = gradSdRoundedRect(centered, halfSize, gradRadius)
-        + depthEffect * centered / max(length(centered), 1e-4);
-    grad = grad / max(length(grad), 1e-4);
-    float2 uv = coord + d * grad;
+    float2 dir = nrm + depthEffect * centered / max(length(centered), 1e-4);
+    dir = dir / max(length(dir), 1e-4);
+    float2 uv = coord + d * dir;
 
     if (dispersion <= 0.0) {
         return content.eval(uv);
     }
 
-    float2 spread = d * grad * (dispersion * centered.x * centered.y /
+    float2 spread = d * dir * (dispersion * centered.x * centered.y /
         max(halfSize.x * halfSize.y, 1e-3));
     half4 color = half4(0.0);
     half4 s0 = content.eval(uv + spread);

@@ -38,9 +38,9 @@
 | 层 | 版本 |
 |---|---|
 | Kotlin / AGP / Gradle | `2.4.21` / `9.4.0` / `9.9.2` |
-| Compose Multiplatform | `1.12.0` |
+| Compose Multiplatform | `1.12.2` |
 | Android Compose BOM / Material3 | `2026.05.01` / `1.5.0-alpha19` |
-| NexioUI / SoftGlass | `0.1.2` / `0.1.4` |
+| NexioUI / SoftGlass | `0.1.5` / `0.1.6` |
 | SQLDelight | `2.4.1` |
 | kotlinx-serialization / datetime / Gson | `1.13.0` / `0.8.0` / `2.15.0` |
 | OkHttp（仅 androidMain） | `5.5.1` |
@@ -121,7 +121,7 @@ cd native/nexio-native && cargo bench --bench ops   # 算子基线，改算法�
 
 ### 4.2 平台分叉只有一处
 
-平台能力全部收在 `core/.../data/platform/Platform.kt` 的 `expect` 声明里（`synchronizedOn`、`ioDispatcher`、`compareByChineseCollator`、`showToast`、`currentDeviceInfo`、`stableDeviceId`）。加新能力先想能不能在这里表达，**不要往业务代码里塞 `if (isAndroid)`**。
+平台能力全部收在 `core/.../data/platform/Platform.kt` 的 `expect` 声明里（`synchronizedOn`、`ioDispatcher`、`compareByChineseCollator`、`showToast`、`currentDeviceInfo`、`currentSdkLevel`、`stableDeviceId`）。加新能力先想能不能在这里表达，**不要往业务代码里塞 `if (isAndroid)`**。
 
 各平台 `actual` 的差异是有意为之：`synchronizedOn` 在 Native 用 `NSRecursiveLock` 按对象身份分发（`edit{}` 会嵌套取锁）；`ioDispatcher` 在 Native 用 `Dispatchers.Default`（`Dispatchers.IO` 在 Native 上是 internal）；`compareByChineseCollator` 在 Native 退化为码点比较，是已知降级不是 bug。
 

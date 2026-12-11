@@ -4,14 +4,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.haooz.chedule.data.holiday.HolidayManager
 import com.haooz.chedule.data.holiday.TeachingWeekReorganizationRule
+import com.haooz.chedule.data.model.AgendaItem
 import com.haooz.chedule.data.model.Course
 import com.haooz.chedule.data.model.TeachingWeekReorganization
+import com.haooz.chedule.data.platform.AgendaCalendarBridge
 import com.haooz.chedule.data.platform.ScheduleEffects
 import com.haooz.chedule.data.platform.ioDispatcher
 import com.haooz.chedule.data.platform.randomUuidV4
 import com.haooz.chedule.data.platform.synchronizedOn
+import com.haooz.chedule.data.repo.AgendaRepository
 import com.haooz.chedule.data.repo.CourseConflictHint
 import com.haooz.chedule.data.repo.CourseRepository
+import com.haooz.chedule.data.repo.ScheduleWeekContent
 import com.haooz.chedule.data.util.formatSlashDate
 import com.haooz.chedule.data.util.minusDays
 import com.haooz.chedule.data.util.todayLocalDate
@@ -81,6 +85,23 @@ class CourseViewModel : ViewModel() {
     private val _showAddDialog = MutableStateFlow(false)
     val showAddDialog: StateFlow<Boolean> = _showAddDialog.asStateFlow()
 
+    /** 添加弹窗顶部是否显示「课程 / 日程」分段控件：只有时间轴视图传 true。 */
+    private val _addDialogAllowAgenda = MutableStateFlow(false)
+    val addDialogAllowAgenda: StateFlow<Boolean> = _addDialogAllowAgenda.asStateFlow()
+
+    /** 添加弹窗打开时落在哪一天：空白点开就是那一天，日程的日期初值取它。 */
+    private val _addDialogDate = MutableStateFlow<LocalDate?>(null)
+    val addDialogDate: StateFlow<LocalDate?> = _addDialogDate.asStateFlow()
+
+    /** 正在编辑的日程；非空时弹窗以「日程」分段打开。 */
+    private val _editingAgenda = MutableStateFlow<AgendaItem?>(null)
+    val editingAgenda: StateFlow<AgendaItem?> = _editingAgenda.asStateFlow()
+
+    private val agendaRepository = AgendaRepository()
+
+    private val _agendaItems = MutableStateFlow<List<AgendaItem>>(emptyList())
+    val agendaItems: StateFlow<List<AgendaItem>> = _agendaItems.asStateFlow()
+
     /** 空白格添加时的默认周次；调课日应传 followWeek（被调来源周） */
     private val _addDialogDefaultWeeks = MutableStateFlow<Set<Int>>(emptySet())
     val addDialogDefaultWeeks: StateFlow<Set<Int>> = _addDialogDefaultWeeks.asStateFlow()
@@ -96,6 +117,10 @@ class CourseViewModel : ViewModel() {
     val editingCourse: StateFlow<Course?> = _editingCourse.asStateFlow()
 
     private val _isHoliday = MutableStateFlow(false)
+
+    /** 学期内实际有课程或日程的周次；顶栏据此判断「放假中」。 */
+    private val _weeksWithContent = MutableStateFlow<Set<Int>>(emptySet())
+    val weeksWithContent: StateFlow<Set<Int>> = _weeksWithContent.asStateFlow()
 
     private val courseChangedListener: (String, String) -> Unit = { action, changeId ->
         val reorganizationChanged = action == "settings" &&
@@ -115,11 +140,29 @@ class CourseViewModel : ViewModel() {
         }
     }
 
+    /**
+     * 日程变更：只换 [agendaItems] 这一条流，不动 dataVersion。
+     *
+     * dataVersion 会被课表页用来重算「全周次 × 全课程」两张表，日程改动与它们无关，
+     * bump 一次就是白算一遍整张课表。
+     */
+    private val agendaChangedListener: () -> Unit = {
+        viewModelScope.launch(ioDispatcher) {
+            _agendaItems.value = agendaRepository.getAll()
+            recomputeWeeksWithContent()
+        }
+    }
+
     init {
         repository.addCourseChangedListener(courseChangedListener)
+        agendaRepository.addChangedListener(agendaChangedListener)
         synchronizedOn(courseRefreshLock) { loadEssentialData() }
         viewModelScope.launch(ioDispatcher) {
             synchronizedOn(courseRefreshLock) { loadCourses() }
+        }
+        viewModelScope.launch(ioDispatcher) {
+            _agendaItems.value = agendaRepository.getAll()
+            synchronizedOn(courseRefreshLock) { recomputeWeeksWithContent() }
         }
     }
 
@@ -161,6 +204,7 @@ class CourseViewModel : ViewModel() {
             repository.setCurrentWeek(calculatedWeek)
         }
 
+        recomputeWeeksWithContent()
         val holiday = isWeekHoliday(calculatedWeek)
         if (_isHoliday.value != holiday) changed = true
         _isHoliday.value = holiday
@@ -171,6 +215,7 @@ class CourseViewModel : ViewModel() {
         val newCourses = repository.getAllCourses()
         var changed = _courses.value != newCourses
         _courses.value = newCourses
+        recomputeWeeksWithContent()
         val holiday = isWeekHoliday(_currentWeek.value)
         if (_isHoliday.value != holiday) changed = true
         _isHoliday.value = holiday
@@ -183,6 +228,7 @@ class CourseViewModel : ViewModel() {
             _courses.value = courses
             // 调课/交换可能不改变 size，必须 bump 才能让 dayRange 等按 dataVersion 记忆的 UI 重算
             _dataVersion.value++
+            recomputeWeeksWithContent()
             _isHoliday.value = isWeekHoliday(_currentWeek.value)
             updateWidgets()
         }
@@ -285,6 +331,7 @@ class CourseViewModel : ViewModel() {
             val newWeek = calculateCurrentWeekFromDate(normalized)
             _currentWeek.value = newWeek
             repository.setCurrentWeek(newWeek)
+            recomputeWeeksWithContent()
             _isHoliday.value = isWeekHoliday(newWeek)
             rescheduleReminders()
         }
@@ -295,6 +342,7 @@ class CourseViewModel : ViewModel() {
         synchronizedOn(courseRefreshLock) {
             _totalWeeks.value = weeks
             repository.setTotalWeeks(weeks)
+            recomputeWeeksWithContent()
             _isHoliday.value = isWeekHoliday(_currentWeek.value)
         }
     }
@@ -319,14 +367,28 @@ class CourseViewModel : ViewModel() {
         }
     }
 
-    // 假期 = 超出总周数，或已过最后一个有课周
-    fun isWeekHoliday(week: Int): Boolean {
-        val total = _totalWeeks.value
-        if (week > total) return true
-        if (week < 1) return false
-        val lastWeekWithCourses = repository.getLastWeekWithCourses()
-        return week > lastWeekWithCourses
+    /** 重算「有课程或日程」的周次；课程和日程任一变化都要刷新。 */
+    private fun recomputeWeeksWithContent() {
+        val semesterStartDate = runCatching {
+            LocalDate.parse(_classStartTime.value.replace("/", "-"))
+        }.getOrNull()
+        val next = if (semesterStartDate == null) {
+            emptySet()
+        } else {
+            ScheduleWeekContent.weeksWithContent(
+                totalWeeks = _totalWeeks.value,
+                courses = _courses.value,
+                agendaItems = _agendaItems.value,
+                semesterStartDate = semesterStartDate,
+                rules = _teachingWeekReorganizations.value,
+            )
+        }
+        if (_weeksWithContent.value != next) _weeksWithContent.value = next
     }
+
+    // 假期 = 超出总周数，或学期内这一周没有任何课程/日程。
+    fun isWeekHoliday(week: Int): Boolean =
+        ScheduleWeekContent.isHoliday(week, _totalWeeks.value, _weeksWithContent.value)
 
     fun addCourse(course: Course) {
         mutateCourses { repository.addCourse(course) }
@@ -422,9 +484,17 @@ class CourseViewModel : ViewModel() {
         defaultWeeks: Set<Int> = emptySet(),
         customStartTime: String? = null,
         customEndTime: String? = null,
+        /**
+         * 顶部显示「课程 / 日程」分段控件。只有时间轴视图传 true：
+         * 网格里点到的是「某一格课」，那一刻不谈日程。
+         */
+        allowAgenda: Boolean = false,
+        /** 打开时落在这天（时间轴点空白的那天），日程日期初值取它；空则跟随 selectedDay。 */
+        date: LocalDate? = null,
     ) {
         _editingCourse.value = null
-        _selectedDay.value = dayOfWeek ?: 0
+        _editingAgenda.value = null
+        _selectedDay.value = dayOfWeek ?: date?.dayOfWeek?.isoDayNumber ?: 0
         if (startSection != null) {
             _selectedStartSection.value = startSection
             _selectedEndSection.value = endSection ?: startSection
@@ -436,21 +506,59 @@ class CourseViewModel : ViewModel() {
             } else {
                 null
             }
+        _addDialogAllowAgenda.value = allowAgenda
+        _addDialogDate.value = date
         _showAddDialog.value = true
     }
 
     fun showEditDialog(course: Course) {
         _editingCourse.value = course
+        _editingAgenda.value = null
         _addDialogDefaultWeeks.value = emptySet()
         _addDialogCustomTime.value = null
+        _addDialogAllowAgenda.value = false
+        _addDialogDate.value = null
+        _showAddDialog.value = true
+    }
+
+    /** 点日程卡片：同一个弹窗，以「日程」分段打开并带出原值。 */
+    fun showEditAgendaDialog(item: AgendaItem) {
+        _editingCourse.value = null
+        _editingAgenda.value = item
+        _addDialogDefaultWeeks.value = emptySet()
+        _addDialogCustomTime.value = null
+        _addDialogAllowAgenda.value = true
+        _addDialogDate.value = runCatching { LocalDate.parse(item.date) }.getOrNull()
         _showAddDialog.value = true
     }
 
     fun hideDialog() {
         _showAddDialog.value = false
         _editingCourse.value = null
+        _editingAgenda.value = null
         _addDialogDefaultWeeks.value = emptySet()
         _addDialogCustomTime.value = null
+        _addDialogDate.value = null
+    }
+
+    /**
+     * 保存日程，并**覆盖写入**系统日历里对应的事件。
+     *
+     * 每次编辑都先删后插（按 `CUSTOM_APP_URI` 认领），不做增量对比：
+     * 日历事件的字段散落在 Events / Reminders 两张表，逐字段对账的成本远高于重写一条。
+     */
+    fun upsertAgenda(item: AgendaItem) {
+        agendaRepository.upsert(item)
+        val bridge = AgendaCalendarBridge
+        if (!bridge.supported) return
+        viewModelScope.launch(ioDispatcher) { bridge.upsertEvent(item) }
+    }
+
+    fun deleteAgenda(id: String) {
+        agendaRepository.delete(id)
+        val bridge = AgendaCalendarBridge
+        if (!bridge.supported) return
+        viewModelScope.launch(ioDispatcher) { bridge.deleteEvent(id) }
     }
 
     fun showJumpWeekDialog() {
@@ -490,5 +598,6 @@ class CourseViewModel : ViewModel() {
     override fun onCleared() {
         super.onCleared()
         repository.removeCourseChangedListener(courseChangedListener)
+        agendaRepository.removeChangedListener(agendaChangedListener)
     }
 }
