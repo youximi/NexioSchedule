@@ -46,7 +46,6 @@ internal fun AgendaTimelineCard(
     showLocation: Boolean = true,
     showNote: Boolean = true,
     captureSource: CourseCardSource = CourseCardSource.Schedule,
-    sourceOrder: Int = -1,
     onClick: (Rect) -> Unit,
 ) {
     val cardModel = remember(item) { item.toCardCourse() }
@@ -78,9 +77,7 @@ internal fun AgendaTimelineCard(
         timeEndMinute = endMinute,
         showClassroom = showLocation,
         showTeacher = showNote,
-        dragEnabled = false,
         captureSource = captureSource,
-        sourceOrder = sourceOrder,
         onClick = onClick,
     )
 }
