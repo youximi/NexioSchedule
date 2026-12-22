@@ -1,0 +1,176 @@
+# GitHub Actions 负责日常构建。这里不配置 triggering，仅在需要时手动启动。
+workflows:
+  ios-dev-unsigned:
+    name: iOS unsigned IPA (manual)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: "27.1"
+    # 优先缓存下载的依赖，避免完整的编译产物占满个人账户的缓存。
+    cache:
+      cache_paths:
+        - ~/.gradle/wrapper/dists
+        - ~/.gradle/caches/modules-2
+        - ~/.konan/dependencies
+        - ~/.cargo/registry/cache
+    scripts:
+      # 临时兼容上游 f79fd452 的 JVM 专用调用，仅修改构建机上的副本。
+      - name: Apply CalDAV Kotlin/Native compatibility patch
+        script: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("core/src/commonMain/kotlin/com/haooz/chedule/data/caldav/CalDavImport.kt")
+          if not path.exists():
+              print("No CalDavImport.kt, skipping compatibility patch")
+              raise SystemExit(0)
+          source = path.read_text(encoding="utf-8")
+          patched = source.replace("startSectionByMinute.putIfAbsent(range.first, section)",
+                                   "startSectionByMinute.getOrPut(range.first) { section }")
+          patched = patched.replace("endSectionByMinute.putIfAbsent(range.second, section)",
+                                    "endSectionByMinute.getOrPut(range.second) { section }")
+          if "SectionByMinute.putIfAbsent(" in patched:
+              raise SystemExit("CalDavImport.kt changed: review the iOS compatibility patch")
+          if patched != source:
+              path.write_text(patched, encoding="utf-8")
+              print("Patched CalDAV section lookup for Kotlin/Native")
+          else:
+              print("CalDAV compatibility patch not needed")
+          PY
+
+      - name: Prepare Xcode and JDK 25
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+          # Gradle Daemon 要求 JDK 25，Xcode 27.1 镜像未预装该版本。
+          jdk_dir=$(mktemp -d)
+          cd "$jdk_dir"
+          curl -fsSL --retry 3 -o release.json \
+            'https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=aarch64&image_type=jdk&os=mac&vendor=eclipse'
+          url=$(jq -er '.[0].binary.package.link' release.json)
+          checksum=$(jq -er '.[0].binary.package.checksum' release.json)
+          curl -fsSL --retry 3 -o jdk.tar.gz "$url"
+          printf '%s  jdk.tar.gz\n' "$checksum" | shasum -a 256 -c -
+          tar -xzf jdk.tar.gz --strip-components=1
+          export JAVA_HOME="$jdk_dir/Contents/Home"
+          "$JAVA_HOME/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME" >> "$CM_ENV"
+          echo "IOS_BUILD_DIR=$CM_BUILD_DIR/../nexio-ios-build" >> "$CM_ENV"
+          echo "IOS_OUTPUT_DIR=$CM_BUILD_DIR/nexio-ios-output" >> "$CM_ENV"
+
+      # 与 settings.gradle.kts 的 includeLocalBuild 路径保持一致。
+      - name: Checkout SoftGlass and NexioUI sibling sources
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          read_catalog_version() {
+            awk -F '"' -v key="$1" '
+              /^[[:space:]]*\[versions\][[:space:]]*(#.*)?$/ { in_versions = 1; next }
+              /^[[:space:]]*\[/ { in_versions = 0 }
+              in_versions && $1 ~ ("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*$") {
+                print $2
+                exit
+              }
+            ' "${2:-gradle/libs.versions.toml}"
+          }
+
+          checkout_library() {
+            local repo="$1" key="$2" dir="../$2" tag
+            tag=$(read_catalog_version "$key")
+            if [[ -z "$tag" ]] || ! git check-ref-format "refs/tags/$tag"; then
+              echo "error: gradle/libs.versions.toml: Missing or invalid [versions].$key tag"
+              exit 1
+            fi
+            echo "Fetching $repo tag $tag"
+            mkdir "$dir"
+            git -C "$dir" init -q
+            git -C "$dir" fetch --depth=1 --no-tags "https://github.com/HaoZai000/$repo.git" "refs/tags/$tag"
+            git -C "$dir" checkout -q --detach FETCH_HEAD
+            echo "$repo $tag ($(git -C "$dir" rev-parse HEAD))"
+            if [[ ! -f "$dir/build.gradle.kts" ]]; then
+              echo "error: $repo $tag is missing build.gradle.kts"
+              exit 1
+            fi
+          }
+
+          checkout_library SoftGlass softglass
+          checkout_library NexioUI nexioui
+
+          # 只核对插件版本，避免在 CI 中改写上游源码。
+          check_plugin_version() {
+            local key="$1" plugin="$2" expected softglass nexioui
+            expected=$(read_catalog_version "$key")
+            softglass=$(awk -F '"' -v plugin="$plugin" '$2 == plugin && $3 ~ /version/ { print $4; exit }' ../softglass/build.gradle.kts)
+            nexioui=$(read_catalog_version "$key" ../nexioui/gradle/libs.versions.toml)
+            echo "$key versions - NexioSchedule=$expected SoftGlass=$softglass NexioUI=$nexioui"
+            if [[ -z "$expected" || "$softglass" != "$expected" || "$nexioui" != "$expected" ]]; then
+              echo "error: Missing or incompatible $key versions in the composite build"
+              exit 1
+            fi
+          }
+          check_plugin_version agp com.android.kotlin.multiplatform.library
+          check_plugin_version kotlin org.jetbrains.kotlin.multiplatform
+
+      - name: Set up Rust for iOS
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          export CARGO_HOME="$HOME/.cargo"
+          export PATH="$CARGO_HOME/bin:$PATH"
+
+          if [[ ! -x "$CARGO_HOME/bin/rustup" || ! -x "$CARGO_HOME/bin/cargo" ]]; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | \
+              sh -s -- -y --profile minimal --no-modify-path
+          fi
+
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cargo --version
+          echo "CARGO_HOME=$CARGO_HOME" >> "$CM_ENV"
+          echo "PATH=$JAVA_HOME/bin:$PATH" >> "$CM_ENV"
+
+      - name: Prebuild iOS Rust static libraries
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          mkdir -p "$IOS_OUTPUT_DIR"
+          ./gradlew -Pnexio.ios=true --stacktrace \
+            :ui-shared:buildRustIosAarch64AppleIos \
+            :ui-shared:buildRustIosAarch64AppleIosSim 2>&1 | tee "$IOS_OUTPUT_DIR/gradle.log"
+
+      - name: Build unsigned device app
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          xcodebuild \
+            -project iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$IOS_BUILD_DIR" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee "$IOS_OUTPUT_DIR/xcodebuild.log"
+
+      - name: Package unsigned IPA
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          mkdir -p "$IOS_OUTPUT_DIR/Payload"
+          ditto \
+            "$IOS_BUILD_DIR/Build/Products/Debug-iphoneos/NexioSchedule.app" \
+            "$IOS_OUTPUT_DIR/Payload/NexioSchedule.app"
+          find "$IOS_OUTPUT_DIR/Payload" -type d -name _CodeSignature -prune -exec rm -rf {} +
+          find "$IOS_OUTPUT_DIR/Payload" -type f -name embedded.mobileprovision -delete
+          ditto -c -k --keepParent \
+            "$IOS_OUTPUT_DIR/Payload" \
+            "$IOS_OUTPUT_DIR/NexioSchedule-dev-unsigned.ipa"
+          unzip -tq "$IOS_OUTPUT_DIR/NexioSchedule-dev-unsigned.ipa"
+    artifacts:
+      - nexio-ios-output/NexioSchedule-dev-unsigned.ipa
+      - nexio-ios-output/*.log
