@@ -1,0 +1,318 @@
+name: iOS unsigned IPA
+
+on:
+  push:
+    branches: [iOS-Ci]
+    # 仅改其他端或文档时不白烧 iOS 云构建分钟数，需要时仍可手动 workflow_dispatch。
+    paths-ignore:
+      - 'androidApp/**'
+      - 'desktopApp/**'
+      - 'harmonyApp/**'
+      - 'ohos/**'
+      - 'docs/**'
+      - '*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: Build unsigned iOS development IPA
+    # ContentView.swift 使用 iOS 27.1 SDK 的 UIKit API。
+    runs-on: xcode-27
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: NexioSchedule
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      IOS_BUILD_DIR: ${{ github.workspace }}/nexio-ios-build
+      IOS_OUTPUT_DIR: ${{ github.workspace }}/nexio-ios-output
+
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@v6
+        with:
+          path: NexioSchedule
+
+      # 临时兼容上游 f79fd452 的 JVM 专用调用，仅修改构建机上的副本。
+      - name: Apply CalDAV Kotlin/Native compatibility patch
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("core/src/commonMain/kotlin/com/haooz/chedule/data/caldav/CalDavImport.kt")
+          if not path.exists():
+              print("No CalDavImport.kt, skipping compatibility patch")
+              raise SystemExit(0)
+          source = path.read_text(encoding="utf-8")
+          patched = source.replace("startSectionByMinute.putIfAbsent(range.first, section)",
+                                   "startSectionByMinute.getOrPut(range.first) { section }")
+          patched = patched.replace("endSectionByMinute.putIfAbsent(range.second, section)",
+                                    "endSectionByMinute.getOrPut(range.second) { section }")
+          if "SectionByMinute.putIfAbsent(" in patched:
+              raise SystemExit("CalDavImport.kt changed: review the iOS compatibility patch")
+          if patched != source:
+              path.write_text(patched, encoding="utf-8")
+              print("Patched CalDAV section lookup for Kotlin/Native")
+          else:
+              print("CalDAV compatibility patch not needed")
+          PY
+
+      # 三个仓库并排放在工作区内，主项目和 NexioUI 都能通过 ../softglass 走复合构建。
+      - name: Checkout SoftGlass & NexioUI sibling sources
+        id: sources
+        run: |
+          read_catalog_version() {
+            awk -F '"' -v key="$1" '
+              /^[[:space:]]*\[versions\][[:space:]]*(#.*)?$/ { in_versions = 1; next }
+              /^[[:space:]]*\[/ { in_versions = 0 }
+              in_versions && $1 ~ ("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*$") {
+                print $2
+                exit
+              }
+            ' "${2:-gradle/libs.versions.toml}"
+          }
+
+          # 直接拉取两个同级库的 main 分支最新源码走复合构建，避免主仓漏升版本 tag 导致 API 脱节。
+          checkout_library() {
+            local repo="$1" dir="../$2"
+            echo "Fetching $repo main (latest)"
+            mkdir "$dir"
+            git -C "$dir" init -q
+            git -C "$dir" fetch --depth=1 --no-tags "https://github.com/HaoZai000/$repo.git" "refs/heads/main"
+            git -C "$dir" checkout -q --detach FETCH_HEAD
+            echo "$repo main ($(git -C "$dir" rev-parse --short HEAD) - $(git -C "$dir" log -1 --format='%s'))"
+            if [[ ! -f "$dir/build.gradle.kts" ]]; then
+              echo "::error::$repo main is missing build.gradle.kts"
+              exit 1
+            fi
+          }
+
+          checkout_library SoftGlass softglass &
+          pid_softglass=$!
+          checkout_library NexioUI nexioui &
+          pid_nexioui=$!
+          status=0
+          wait "$pid_softglass" || status=$?
+          wait "$pid_nexioui" || status=$?
+          if [[ "$status" -ne 0 ]]; then
+            exit "$status"
+          fi
+
+          # 只核对插件版本，避免在 CI 中改写上游源码。
+          check_plugin_version() {
+            local key="$1" plugin="$2" expected softglass nexioui
+            expected=$(read_catalog_version "$key")
+            softglass=$(awk -F '"' -v plugin="$plugin" '$2 == plugin && $3 ~ /version/ { print $4; exit }' ../softglass/build.gradle.kts)
+            nexioui=$(read_catalog_version "$key" ../nexioui/gradle/libs.versions.toml)
+            echo "$key versions - NexioSchedule=$expected SoftGlass=$softglass NexioUI=$nexioui"
+            if [[ -z "$expected" || "$softglass" != "$expected" || "$nexioui" != "$expected" ]]; then
+              echo "::error::Missing or incompatible $key versions in the composite build"
+              exit 1
+            fi
+          }
+          check_plugin_version agp com.android.kotlin.multiplatform.library
+          check_plugin_version kotlin org.jetbrains.kotlin.multiplatform
+          echo "kotlin=$(read_catalog_version kotlin)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          # iOS-Ci 是长期构建分支，允许保存依赖和复合构建的本地 build cache。
+          cache-read-only: ${{ github.ref != 'refs/heads/iOS-Ci' }}
+
+      - name: Set up Rust for iOS
+        run: |
+          export CARGO_HOME="$HOME/.cargo"
+          export PATH="$CARGO_HOME/bin:$PATH"
+
+          if [[ ! -x "$CARGO_HOME/bin/rustup" || ! -x "$CARGO_HOME/bin/cargo" ]]; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | \
+              sh -s -- -y --profile minimal --no-modify-path
+          fi
+
+          installed_targets=$(rustup target list --installed)
+          missing_targets=()
+          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+            if ! grep -qx "$target" <<< "$installed_targets"; then
+              missing_targets+=("$target")
+            fi
+          done
+          if (( ${#missing_targets[@]} > 0 )); then
+            rustup target add "${missing_targets[@]}"
+          fi
+          # 仅在构建机副本移除国内 rsproxy 镜像（海外云构建连 rsproxy.cn 易超时，且需与预编使用同一源）。
+          rm -f native/.cargo/config.toml
+          # 写入 ~/.cargo/config.toml 而非环境变量：Xcode 27 会剥离自定义环境变量，写进配置文件
+          # 可保证预编与 Gradle 内的 cargo 使用完全一致的 release profile，避免二次从头重编。
+          mkdir -p "$CARGO_HOME"
+          cat > "$CARGO_HOME/config.toml" <<'EOF'
+          [profile.release]
+          codegen-units = 16
+          lto = false
+          EOF
+          printf 'CARGO_HOME=%s\n' "$CARGO_HOME" >> "$GITHUB_ENV"
+          printf '%s\n' "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare iOS build
+        id: toolchain
+        run: |
+          chmod +x ./gradlew
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          cargo --version
+          rustup target list --installed
+          echo "xcode=$(xcodebuild -version | awk '/^Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+          echo "rust=$(rustc -vV | awk '/^commit-hash:/ {print $2}')" >> "$GITHUB_OUTPUT"
+
+          # 按当前构建机 CPU/内存动态配置 Gradle 与 Kotlin/Native 多线程参数，不改仓库内 gradle.properties。
+          cpus=$(sysctl -n hw.ncpu)
+          mem_gb=$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))
+          if (( mem_gb >= 20 )); then
+            gradle_xmx="6g"
+            kotlin_daemon_xmx="4g"
+            kn_xmx="8g"
+            kn_threads=$(( cpus > 8 ? 8 : cpus ))
+          elif (( mem_gb >= 14 )); then
+            gradle_xmx="4g"
+            kotlin_daemon_xmx="3g"
+            kn_xmx="6g"
+            kn_threads=$(( cpus > 8 ? 8 : cpus ))
+          elif (( mem_gb >= 10 )); then
+            gradle_xmx="4g"
+            kotlin_daemon_xmx="2g"
+            kn_xmx="4g"
+            kn_threads=$(( cpus > 6 ? 6 : cpus ))
+          else
+            gradle_xmx="3g"
+            kotlin_daemon_xmx="2g"
+            kn_xmx="3g"
+            kn_threads=$(( cpus > 4 ? 4 : cpus ))
+          fi
+          mkdir -p "$HOME/.gradle"
+          cat > "$HOME/.gradle/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${gradle_xmx} -XX:+UseParallelGC -Dfile.encoding=UTF-8
+          org.gradle.workers.max=${cpus}
+          kotlin.daemon.jvmargs=-Xmx${kotlin_daemon_xmx} -XX:+UseParallelGC
+          kotlin.native.jvmArgs=-Xmx${kn_xmx} -XX:+UseParallelGC
+          kotlin.native.parallelThreads=${kn_threads}
+          EOF
+          echo "Host resources: ${cpus} CPUs, ${mem_gb} GB RAM (gradle=${gradle_xmx}, kotlin=${kotlin_daemon_xmx}, K/N=${kn_xmx}, threads=${kn_threads})"
+
+      # Kotlin/Native 的 LLVM、平台库和第三方依赖编译缓存位于 Gradle User Home 之外。
+      # key 包含 libs.versions.toml 哈希，依赖升级时可复用旧缓存增量更新并回写，不再每次重编。
+      - name: Cache Kotlin/Native
+        uses: actions/cache@v5
+        with:
+          path: ~/.konan
+          key: ios-konan-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ steps.sources.outputs.kotlin }}-${{ hashFiles('NexioSchedule/gradle/libs.versions.toml') }}
+          restore-keys: |
+            ios-konan-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ steps.sources.outputs.kotlin }}-
+            ios-konan-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ steps.sources.outputs.kotlin }}
+
+      # 源码变更时仍可复用相同工具链和锁文件下的依赖，由 Cargo 判断需要重编的部分。
+      - name: Cache Rust dependencies and iOS build outputs
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            NexioSchedule/native/nexio-native/target
+          key: ios-rust-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('NexioSchedule/native/nexio-native/Cargo.*') }}-${{ hashFiles('NexioSchedule/native/nexio-native/src/**') }}
+          restore-keys: |
+            ios-rust-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('NexioSchedule/native/nexio-native/Cargo.*') }}-
+            ios-rust-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('NexioSchedule/native/nexio-native/Cargo.*') }}-
+
+      # cinterop 在 framework 链接前读取 libnexio_native.a。在与 Gradle 相同的工作目录下
+      # 单次多目标调用 cargo，避免额外冷启一次 Gradle，且保证 Gradle 阶段 100% 命中缓存。
+      - name: Prebuild iOS Rust static libraries
+        run: |
+          t0=$(date +%s)
+          mkdir -p "$IOS_OUTPUT_DIR"
+          (
+            cd native/nexio-native
+            cargo build \
+              --release \
+              --target aarch64-apple-ios \
+              --target aarch64-apple-ios-sim
+          ) 2>&1 | tee "$IOS_OUTPUT_DIR/rust.log"
+          echo "[timing] Prebuild Rust: $(( $(date +%s) - t0 ))s"
+
+      # Xcode 的现有构建阶段负责调用 iOS Kotlin framework 任务。
+      - name: Build unsigned device app
+        run: |
+          t0=$(date +%s)
+          cpus=$(sysctl -n hw.ncpu)
+          mem_gb=$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))
+          # 8GB 机器限制并发避免多 swiftc 爆内存 Swap；冷构建关闭显式模块扫描显著省时。
+          if (( mem_gb >= 20 )); then
+            xcode_jobs=$(( cpus > 8 ? 8 : cpus ))
+          elif (( mem_gb >= 14 )); then
+            xcode_jobs=$(( cpus > 4 ? 4 : cpus ))
+          else
+            xcode_jobs=$(( cpus > 2 ? 2 : cpus ))
+          fi
+          echo "xcodebuild concurrency: -jobs ${xcode_jobs} (${cpus} CPUs, ${mem_gb} GB RAM)"
+          xcodebuild \
+            -project iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$IOS_BUILD_DIR" \
+            -jobs "$xcode_jobs" \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
+            CLANG_ENABLE_EXPLICIT_MODULES=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            ENABLE_PREVIEWS=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee "$IOS_OUTPUT_DIR/xcodebuild.log"
+          echo "[timing] xcodebuild: $(( $(date +%s) - t0 ))s"
+
+      - name: Package unsigned IPA
+        run: |
+          t0=$(date +%s)
+          mkdir -p "$IOS_OUTPUT_DIR/Payload"
+          ditto \
+            "$IOS_BUILD_DIR/Build/Products/Debug-iphoneos/NexioSchedule.app" \
+            "$IOS_OUTPUT_DIR/Payload/NexioSchedule.app"
+          find "$IOS_OUTPUT_DIR/Payload" -type d -name _CodeSignature -prune -exec rm -rf {} +
+          find "$IOS_OUTPUT_DIR/Payload" -type f -name embedded.mobileprovision -delete
+          rm -f "$IOS_OUTPUT_DIR/NexioSchedule-dev-unsigned.ipa"
+          # 测试包用 -1 最速压缩替代 ditto 默认压缩率，大幅缩短大体积 Debug App 的打包时间。
+          (cd "$IOS_OUTPUT_DIR" && zip -1 -q -r -y NexioSchedule-dev-unsigned.ipa Payload)
+          echo "[timing] Package IPA: $(( $(date +%s) - t0 ))s"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: NexioSchedule-dev-unsigned-ipa
+          path: ${{ env.IOS_OUTPUT_DIR }}/NexioSchedule-dev-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-build-log
+          path: ${{ env.IOS_OUTPUT_DIR }}/*.log
+          if-no-files-found: ignore
+          retention-days: 7
